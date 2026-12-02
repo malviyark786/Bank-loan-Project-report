@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">LoanReport Pro</string>
+    <string name="nav_input">Input</string>
+    <string name="nav_report">Report</string>
+    <string name="nav_cma">CMA</string>
+    <string name="nav_my_reports">My Reports</string>
+    <string name="nav_export">Export</string>
+    <string name="nav_admin">Admin</string>
+    <string name="generate_report_cta">Generate Project Report</string>
+    <string name="pay_and_download_cta">Pay &amp; Download Report</string>
+    <string name="preview_watermark_text">PREVIEW – PAYMENT REQUIRED</string>
+    <string name="disclaimer_projections">Disclaimer: All financial figures are estimated projections based on user inputs and industry assumptions. No historical statements are fabricated. This report does not guarantee bank loan sanction or government subsidy approval.</string>
+</resources>

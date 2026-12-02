@@ -1,0 +1,280 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.email == 'funinlife786@gmail.com' &&
+          request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidTs(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    // ===============================================================
+    // Pricing & Non-Secret Payment Gateway Configuration
+    // ===============================================================
+    function isValidPricingConfig() {
+      let d = request.resource.data;
+      return d.basicReportPriceInr is number && d.basicReportPriceInr > 0 && d.basicReportPriceInr <= 500000 &&
+        d.reportWithCmaPriceInr is number && d.reportWithCmaPriceInr > 0 && d.reportWithCmaPriceInr <= 500000 &&
+        d.reportWithCmaExcelPriceInr is number && d.reportWithCmaExcelPriceInr > 0 && d.reportWithCmaExcelPriceInr <= 500000 &&
+        isStr(d.addOnServicesJson, 20000) &&
+        d.gatewayProvider in ['RAZORPAY', 'CASHFREE', 'PHONEPE', 'PAYU'] &&
+        d.gatewayMode in ['TEST', 'LIVE'] &&
+        isStr(d.gatewayPublicKeyId, 160) &&
+        isStr(d.verificationApiBaseUrl, 500) &&
+        d.currency == 'INR' &&
+        isStr(d.updatedByEmail, 160) &&
+        isValidTs(d.updatedAt);
+    }
+
+    // ===============================================================
+    // Saved Reports Validation
+    // ===============================================================
+    function isValidReportBase(d) {
+      return isNonEmptyStr(d.userId, 128) &&
+        isStr(d.userEmail, 160) &&
+        isStr(d.businessName, 200) &&
+        isStr(d.proprietorName, 200) &&
+        isNonEmptyStr(d.industryId, 64) &&
+        isNonEmptyStr(d.industryName, 120) &&
+        d.loanAmount is number && d.loanAmount >= 0 && d.loanAmount <= 500000000 &&
+        d.loanType in ['TERM_LOAN', 'OD_CC', 'BOTH'] &&
+        isNonEmptyStr(d.inputJson, 200000) &&
+        d.status in ['DRAFT', 'UNPAID', 'PAID'] &&
+        d.unlockedTier in ['NONE', 'BASIC', 'WITH_CMA', 'WITH_CMA_EXCEL'] &&
+        d.unlockedAddOnIds is list && d.unlockedAddOnIds.size() <= 20 &&
+        isStr(d.lockedBusinessKey, 300) &&
+        d.lockedLoanAmount is number && d.lockedLoanAmount >= 0 &&
+        isStr(d.paidOrderId, 128) &&
+        isStr(d.paymentTransactionId, 128) &&
+        d.paidPriceInr is number && d.paidPriceInr >= 0 &&
+        d.downloadCount is int && d.downloadCount >= 0 &&
+        d.downloadStatus in ['LOCKED', 'READY', 'DOWNLOADED'] &&
+        isValidTs(d.createdAt) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function hasVerifiedOrderForReport(reportId, orderId, uid, tier) {
+      let orderDoc = getAfter(/databases/$(database)/documents/payment_orders/$(orderId));
+      return orderId.size() > 0 &&
+        orderDoc != null &&
+        orderDoc.data.userId == uid &&
+        orderDoc.data.reportId == reportId &&
+        orderDoc.data.paymentStatus == 'VERIFIED_PAID' &&
+        orderDoc.data.reportPackage == tier;
+    }
+
+    function isValidReportCreate() {
+      let d = request.resource.data;
+      return isValidReportBase(d) &&
+        d.userId == request.auth.uid &&
+        d.status in ['DRAFT', 'UNPAID'] &&
+        d.unlockedTier == 'NONE' &&
+        d.paidOrderId == '' &&
+        d.paymentTransactionId == '' &&
+        d.paidPriceInr == 0 &&
+        d.downloadCount == 0 &&
+        d.downloadStatus == 'LOCKED';
+    }
+
+    function isValidUserReportUpdate(reportId) {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let stayingUnpaid =
+        prev.status != 'PAID' &&
+        next.status in ['DRAFT', 'UNPAID'] &&
+        next.unlockedTier == 'NONE' &&
+        next.paidOrderId == '' &&
+        next.downloadStatus == 'LOCKED';
+      let unlockingWithVerifiedOrder =
+        next.status == 'PAID' &&
+        next.unlockedTier in ['BASIC', 'WITH_CMA', 'WITH_CMA_EXCEL'] &&
+        next.downloadStatus in ['READY', 'DOWNLOADED'] &&
+        hasVerifiedOrderForReport(reportId, next.paidOrderId, request.auth.uid, next.unlockedTier);
+      let editingAlreadyPaid =
+        prev.status == 'PAID' &&
+        next.status == 'PAID' &&
+        next.unlockedTier == prev.unlockedTier &&
+        next.paidOrderId == prev.paidOrderId &&
+        next.paymentTransactionId == prev.paymentTransactionId &&
+        next.paidPriceInr == prev.paidPriceInr &&
+        next.lockedBusinessKey == prev.lockedBusinessKey &&
+        next.lockedLoanAmount == prev.lockedLoanAmount &&
+        next.downloadCount >= prev.downloadCount &&
+        next.downloadStatus in ['READY', 'DOWNLOADED'];
+      return next.userId == prev.userId &&
+        next.createdAt == prev.createdAt &&
+        (stayingUnpaid || unlockingWithVerifiedOrder || editingAlreadyPaid);
+    }
+
+    // ===============================================================
+    // Payment Orders / Purchase Records Validation
+    // ===============================================================
+    function isValidOrderBase(d, orderId) {
+      return d.orderId == orderId &&
+        isNonEmptyStr(d.userId, 128) &&
+        isStr(d.userEmail, 160) &&
+        isNonEmptyStr(d.reportId, 128) &&
+        isStr(d.businessName, 200) &&
+        isNonEmptyStr(d.industryName, 120) &&
+        d.loanAmount is number && d.loanAmount >= 0 &&
+        d.reportPackage in ['BASIC', 'WITH_CMA', 'WITH_CMA_EXCEL'] &&
+        isNonEmptyStr(d.reportTypeLabel, 120) &&
+        d.addOnIds is list && d.addOnIds.size() <= 20 &&
+        isStr(d.addOnSummary, 300) &&
+        d.priceInr is number && d.priceInr > 0 && d.priceInr <= 500000 &&
+        d.gatewayProvider in ['RAZORPAY', 'CASHFREE', 'PHONEPE', 'PAYU'] &&
+        d.gatewayMode in ['TEST', 'LIVE'] &&
+        isNonEmptyStr(d.gatewayOrderId, 128) &&
+        isStr(d.paymentTransactionId, 128) &&
+        d.paymentMethod in ['PENDING', 'UPI', 'CARD', 'NETBANKING', 'WALLET'] &&
+        d.paymentStatus in ['PENDING', 'VERIFIED_PAID', 'FAILED', 'REFUNDED'] &&
+        d.verificationSource in ['PENDING', 'SERVER_API', 'TEST_SANDBOX_VERIFIER', 'ADMIN_OVERRIDE'] &&
+        isStr(d.failureReason, 400) &&
+        d.downloadStatus in ['NOT_DOWNLOADED', 'DOWNLOADED'] &&
+        d.purchaseDateMs is int && d.purchaseDateMs >= 0 &&
+        isStr(d.lastAuditId, 128) &&
+        isValidTs(d.createdAt) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function isValidOrderCreate(orderId) {
+      let d = request.resource.data;
+      return isValidOrderBase(d, orderId) &&
+        d.userId == request.auth.uid &&
+        d.paymentStatus == 'PENDING' &&
+        d.verificationSource == 'PENDING' &&
+        d.paymentTransactionId == '' &&
+        d.downloadStatus == 'NOT_DOWNLOADED' &&
+        d.lastAuditId == '';
+    }
+
+    function isValidUserOrderUpdate() {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let immutableCore =
+        next.orderId == prev.orderId &&
+        next.userId == prev.userId &&
+        next.reportId == prev.reportId &&
+        next.priceInr == prev.priceInr &&
+        next.reportPackage == prev.reportPackage &&
+        next.gatewayOrderId == prev.gatewayOrderId &&
+        next.createdAt == prev.createdAt &&
+        next.lastAuditId == prev.lastAuditId;
+      let pendingToVerified =
+        prev.paymentStatus == 'PENDING' &&
+        next.paymentStatus == 'VERIFIED_PAID' &&
+        next.verificationSource in ['SERVER_API', 'TEST_SANDBOX_VERIFIER'] &&
+        isNonEmptyStr(next.paymentTransactionId, 128);
+      let pendingToFailed =
+        prev.paymentStatus == 'PENDING' &&
+        next.paymentStatus == 'FAILED';
+      let pendingNoteUpdate =
+        prev.paymentStatus == 'PENDING' &&
+        next.paymentStatus == 'PENDING' &&
+        next.paymentTransactionId == '' &&
+        next.verificationSource == 'PENDING' &&
+        next.downloadStatus == 'NOT_DOWNLOADED';
+      let markDownloaded =
+        prev.paymentStatus == 'VERIFIED_PAID' &&
+        next.paymentStatus == 'VERIFIED_PAID' &&
+        next.paymentTransactionId == prev.paymentTransactionId &&
+        next.verificationSource == prev.verificationSource &&
+        next.downloadStatus == 'DOWNLOADED';
+      return immutableCore && (pendingToVerified || pendingToFailed || pendingNoteUpdate || markDownloaded);
+    }
+
+    function isValidAdminOrderUpdate() {
+      let prev = resource.data;
+      let next = request.resource.data;
+      return next.orderId == prev.orderId &&
+        next.userId == prev.userId &&
+        next.reportId == prev.reportId &&
+        next.createdAt == prev.createdAt &&
+        isNonEmptyStr(next.lastAuditId, 128) &&
+        next.lastAuditId != prev.lastAuditId &&
+        existsAfter(/databases/$(database)/documents/payment_audit_logs/$(next.lastAuditId));
+    }
+
+    // ===============================================================
+    // Immutable Payment Audit Log Validation
+    // ===============================================================
+    function isValidAuditLogCreate(auditId) {
+      let d = request.resource.data;
+      return d.auditId == auditId &&
+        d.adminUid == request.auth.uid &&
+        isNonEmptyStr(d.adminEmail, 160) &&
+        isNonEmptyStr(d.targetOrderId, 128) &&
+        isStr(d.targetReportId, 128) &&
+        d.action in ['MARK_REFUNDED', 'MARK_VERIFIED_PAID', 'MARK_FAILED', 'RECONCILE_STATUS', 'UPDATE_PRICING'] &&
+        isStr(d.previousStatus, 64) &&
+        isNonEmptyStr(d.newStatus, 64) &&
+        d.reason is string && d.reason.size() >= 5 && d.reason.size() <= 500 &&
+        isValidTs(d.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+    match /config/pricing {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidPricingConfig();
+      allow delete: if false;
+    }
+
+    match /admins/{adminUid} {
+      allow read: if isOwner(adminUid) || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /reports/{reportId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidReportCreate();
+      allow update: if isAuthenticated() && isValidReportBase(request.resource.data) && (
+        (resource.data.userId == request.auth.uid && isValidUserReportUpdate(reportId)) ||
+        (isAdmin() && request.resource.data.userId == resource.data.userId && request.resource.data.createdAt == resource.data.createdAt)
+      );
+      allow delete: if isAuthenticated() &&
+        resource.data.userId == request.auth.uid &&
+        resource.data.status != 'PAID';
+    }
+
+    match /payment_orders/{orderId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidOrderCreate(orderId);
+      allow update: if isAuthenticated() && isValidOrderBase(request.resource.data, orderId) && (
+        (resource.data.userId == request.auth.uid && isValidUserOrderUpdate()) ||
+        (isAdmin() && isValidAdminOrderUpdate())
+      );
+      allow delete: if false;
+    }
+
+    match /payment_audit_logs/{auditId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidAuditLogCreate(auditId);
+      allow update, delete: if false;
+    }
+  }
+}

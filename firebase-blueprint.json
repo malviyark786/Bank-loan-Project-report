@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Admin-controlled pay-per-report pricing in INR and non-secret payment gateway settings",
+      "type": "object",
+      "properties": {
+        "basicReportPriceInr": { "type": "number" },
+        "reportWithCmaPriceInr": { "type": "number" },
+        "reportWithCmaExcelPriceInr": { "type": "number" },
+        "addOnServicesJson": { "type": "string" },
+        "gatewayProvider": { "type": "string" },
+        "gatewayMode": { "type": "string" },
+        "gatewayPublicKeyId": { "type": "string" },
+        "verificationApiBaseUrl": { "type": "string" },
+        "currency": { "type": "string" },
+        "updatedByEmail": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "basicReportPriceInr",
+        "reportWithCmaPriceInr",
+        "reportWithCmaExcelPriceInr",
+        "gatewayProvider",
+        "gatewayMode",
+        "currency",
+        "updatedAt"
+      ]
+    },
+    "SavedReport": {
+      "title": "SavedReport",
+      "description": "User-owned loan project report with draft/unpaid/paid unlock state and business fingerprint",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "businessName": { "type": "string" },
+        "proprietorName": { "type": "string" },
+        "industryId": { "type": "string" },
+        "industryName": { "type": "string" },
+        "loanAmount": { "type": "number" },
+        "loanType": { "type": "string" },
+        "inputJson": { "type": "string" },
+        "status": { "type": "string" },
+        "unlockedTier": { "type": "string" },
+        "unlockedAddOnIds": { "type": "array", "items": { "type": "string" } },
+        "lockedBusinessKey": { "type": "string" },
+        "lockedLoanAmount": { "type": "number" },
+        "paidOrderId": { "type": "string" },
+        "paymentTransactionId": { "type": "string" },
+        "paidPriceInr": { "type": "number" },
+        "downloadCount": { "type": "integer" },
+        "downloadStatus": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "businessName",
+        "industryId",
+        "industryName",
+        "loanAmount",
+        "loanType",
+        "inputJson",
+        "status",
+        "unlockedTier",
+        "downloadStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentOrder": {
+      "title": "PaymentOrder",
+      "description": "Per-report purchase record with unique order ID, transaction ID, and verification status",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "reportId": { "type": "string" },
+        "businessName": { "type": "string" },
+        "industryName": { "type": "string" },
+        "loanAmount": { "type": "number" },
+        "reportPackage": { "type": "string" },
+        "reportTypeLabel": { "type": "string" },
+        "addOnIds": { "type": "array", "items": { "type": "string" } },
+        "addOnSummary": { "type": "string" },
+        "priceInr": { "type": "number" },
+        "gatewayProvider": { "type": "string" },
+        "gatewayMode": { "type": "string" },
+        "gatewayOrderId": { "type": "string" },
+        "paymentTransactionId": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "verificationSource": { "type": "string" },
+        "failureReason": { "type": "string" },
+        "downloadStatus": { "type": "string" },
+        "purchaseDateMs": { "type": "integer" },
+        "lastAuditId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "userId",
+        "reportId",
+        "businessName",
+        "industryName",
+        "loanAmount",
+        "reportPackage",
+        "priceInr",
+        "gatewayProvider",
+        "gatewayMode",
+        "gatewayOrderId",
+        "paymentStatus",
+        "downloadStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentAuditLog": {
+      "title": "PaymentAuditLog",
+      "description": "Immutable audit trail for administrator modifications to payment records or pricing",
+      "type": "object",
+      "properties": {
+        "auditId": { "type": "string" },
+        "adminUid": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "targetOrderId": { "type": "string" },
+        "targetReportId": { "type": "string" },
+        "action": { "type": "string" },
+        "previousStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "auditId",
+        "adminUid",
+        "adminEmail",
+        "targetOrderId",
+        "action",
+        "previousStatus",
+        "newStatus",
+        "reason",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/config/pricing": {
+      "schema": { "$ref": "#/entities/PricingConfig" },
+      "description": "Global admin-controlled pay-per-report pricing and non-secret gateway config"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "type": "object" },
+      "description": "Administrator allowlist documents"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SavedReport" },
+      "description": "Saved draft, unpaid, and paid loan project reports per user"
+    },
+    "/payment_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PaymentOrder" },
+      "description": "Individual pay-per-report order and purchase transaction records"
+    },
+    "/payment_audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/PaymentAuditLog" },
+      "description": "Immutable audit log required for any admin payment record modification"
+    }
+  }
+}
