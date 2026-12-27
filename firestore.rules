@@ -145,6 +145,13 @@ service cloud.firestore {
         d.addOnIds is list && d.addOnIds.size() <= 20 &&
         isStr(d.addOnSummary, 300) &&
         d.priceInr is number && d.priceInr > 0 && d.priceInr <= 500000 &&
+        (!('originalPriceInr' in d) || (d.originalPriceInr is number && d.originalPriceInr >= 0 && d.originalPriceInr <= 500000)) &&
+        (!('membershipId' in d) || isStr(d.membershipId, 64)) &&
+        (!('membershipDiscountPct' in d) || (d.membershipDiscountPct is int && d.membershipDiscountPct in [0, 20, 23, 26, 29, 32])) &&
+        (!('membershipDiscountAmountInr' in d) || (d.membershipDiscountAmountInr is number && d.membershipDiscountAmountInr >= 0 && d.membershipDiscountAmountInr <= 500000)) &&
+        (!('taxRatePct' in d) || (d.taxRatePct is number && d.taxRatePct >= 0 && d.taxRatePct <= 50)) &&
+        (!('taxAmountInr' in d) || (d.taxAmountInr is number && d.taxAmountInr >= 0 && d.taxAmountInr <= 250000)) &&
+        (!('couponCode' in d) || isStr(d.couponCode, 40)) &&
         d.gatewayProvider in ['RAZORPAY', 'CASHFREE', 'PHONEPE', 'PAYU'] &&
         d.gatewayMode in ['TEST', 'LIVE'] &&
         isNonEmptyStr(d.gatewayOrderId, 128) &&
@@ -236,7 +243,200 @@ service cloud.firestore {
     }
 
     // ===============================================================
-    // Collection Rules
+    // Project Pro Loyalty Membership Validators (Zero-Trust)
+    // ===============================================================
+    function isValidUserAccount(d, uid) {
+      return d.userId == uid &&
+        isStr(d.email, 160) &&
+        isStr(d.displayName, 160) &&
+        isStr(d.referralCode, 32) &&
+        isStr(d.referredByCode, 32) &&
+        isStr(d.referredByUid, 128) &&
+        d.referredByUid != uid &&
+        d.referralRewardBalanceInr is number && d.referralRewardBalanceInr >= 0 && d.referralRewardBalanceInr <= 10000000 &&
+        isValidTs(d.createdAt) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function isValidMembership(d, uid) {
+      return d.userId == uid &&
+        isStr(d.userEmail, 160) &&
+        isStr(d.membershipId, 64) &&
+        d.status in ['NOT_QUALIFIED', 'ACTIVE', 'EXPIRED', 'SUSPENDED', 'REVOKED'] &&
+        d.currentDiscountPct is int && d.currentDiscountPct in [0, 20, 23, 26, 29, 32] &&
+        d.startDateMs is int && d.startDateMs >= 0 &&
+        d.expiryDateMs is int && d.expiryDateMs >= 0 &&
+        d.annualEligibleReportCount is int && d.annualEligibleReportCount >= 0 &&
+        d.qualifyingReportCount is int && d.qualifyingReportCount >= 0 &&
+        d.lifetimeEligibleReportCount is int && d.lifetimeEligibleReportCount >= 0 &&
+        d.renewalCycleNumber is int && d.renewalCycleNumber >= 0 &&
+        isStr(d.lastProcessedRenewalCycleId, 128) &&
+        isStr(d.statusReason, 500) &&
+        isStr(d.supportContact, 200) &&
+        isValidTs(d.createdAt) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function isValidMembershipHistory(d, historyId) {
+      return d.historyId == historyId &&
+        isNonEmptyStr(d.userId, 128) &&
+        isStr(d.membershipId, 64) &&
+        d.eventType in [
+          'ACTIVATED', 'RENEWED', 'SLAB_UPGRADED', 'EXPIRED',
+          'SUSPENDED', 'REVOKED', 'REINSTATED', 'MILESTONE_REACHED'
+        ] &&
+        isStr(d.previousStatus, 32) &&
+        isNonEmptyStr(d.newStatus, 32) &&
+        d.previousDiscountPct is int && d.previousDiscountPct in [0, 20, 23, 26, 29, 32] &&
+        d.newDiscountPct is int && d.newDiscountPct in [0, 20, 23, 26, 29, 32] &&
+        d.cycleReportCount is int && d.cycleReportCount >= 0 &&
+        d.lifetimeReportCount is int && d.lifetimeReportCount >= 0 &&
+        d.cycleStartDateMs is int && d.cycleStartDateMs >= 0 &&
+        d.cycleExpiryDateMs is int && d.cycleExpiryDateMs >= 0 &&
+        isStr(d.reason, 500) &&
+        isStr(d.actorUid, 128) &&
+        isStr(d.actorEmail, 160) &&
+        isNonEmptyStr(d.idempotencyKey, 160) &&
+        isValidTs(d.createdAt);
+    }
+
+    function isValidReportTransaction(d, transactionId) {
+      return d.transactionId == transactionId &&
+        isNonEmptyStr(d.orderId, 128) &&
+        isNonEmptyStr(d.reportId, 128) &&
+        isNonEmptyStr(d.userId, 128) &&
+        isStr(d.userEmail, 160) &&
+        isStr(d.businessName, 200) &&
+        isNonEmptyStr(d.reportPackage, 32) &&
+        d.originalPriceInr is number && d.originalPriceInr >= 0 &&
+        d.eligibleChargeInr is number && d.eligibleChargeInr >= 0 &&
+        d.addOnChargeInr is number && d.addOnChargeInr >= 0 &&
+        isStr(d.membershipId, 64) &&
+        isStr(d.membershipStatusAtPurchase, 32) &&
+        d.discountPct is int && d.discountPct in [0, 20, 23, 26, 29, 32] &&
+        d.discountAmountInr is number && d.discountAmountInr >= 0 &&
+        d.taxRatePct is number && d.taxRatePct >= 0 && d.taxRatePct <= 50 &&
+        d.taxAmountInr is number && d.taxAmountInr >= 0 &&
+        isStr(d.couponCode, 40) &&
+        d.finalPayableInr is number && d.finalPayableInr >= 0 &&
+        d.paymentStatus in ['VERIFIED_PAID', 'REFUNDED', 'FAILED', 'CANCELLED'] &&
+        d.gatewayMode in ['LIVE', 'TEST'] &&
+        d.completedFlag is bool &&
+        d.refundedFlag is bool &&
+        d.cancelledFlag is bool &&
+        d.testTransactionFlag is bool &&
+        d.countedForMembership is bool &&
+        d.membershipCycleNumber is int && d.membershipCycleNumber >= 0 &&
+        isValidTs(d.createdAt) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function isValidReferralCode(d, code) {
+      return d.code == code &&
+        isNonEmptyStr(d.code, 32) &&
+        isNonEmptyStr(d.userId, 128) &&
+        isStr(d.userEmail, 160) &&
+        d.activeFlag is bool &&
+        isValidTs(d.createdAt);
+    }
+
+    function isValidReferralTransaction(d, refTxnId) {
+      return d.refTxnId == refTxnId &&
+        isNonEmptyStr(d.referralCode, 32) &&
+        isNonEmptyStr(d.referrerUid, 128) &&
+        isStr(d.referrerEmail, 160) &&
+        isNonEmptyStr(d.referredUid, 128) &&
+        isStr(d.referredEmail, 160) &&
+        d.referrerUid != d.referredUid &&
+        isStr(d.triggerTransactionId, 128) &&
+        d.status in ['REGISTERED', 'PAID_REWARDED', 'REJECTED'] &&
+        d.rewardAmountInr is number && d.rewardAmountInr >= 0 && d.rewardAmountInr <= 100000 &&
+        d.countedTowardReportMilestones == false &&
+        isValidTs(d.createdAt) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function isValidMembershipNotification(d, notifId) {
+      return d.notifId == notifId &&
+        isNonEmptyStr(d.userId, 128) &&
+        d.type in [
+          'MEMBERSHIP_ACTIVATED', 'REPORT_MILESTONE', 'MILESTONE_20_REPORTS',
+          'SLAB_UPGRADED', 'RENEWAL_COMPLETED', 'EXPIRY_APPROACHING',
+          'MEMBERSHIP_EXPIRED', 'MEMBERSHIP_SUSPENDED', 'MEMBERSHIP_REVOKED',
+          'MEMBERSHIP_REINSTATED'
+        ] &&
+        isNonEmptyStr(d.title, 160) &&
+        isNonEmptyStr(d.message, 600) &&
+        d.readFlag is bool &&
+        isNonEmptyStr(d.idempotencyKey, 160) &&
+        d.readAtMs is int && d.readAtMs >= 0 &&
+        isValidTs(d.createdAt);
+    }
+
+    function isValidMembershipSettings(d) {
+      return isNonEmptyStr(d.programName, 120) &&
+        d.taxRatePct is number && d.taxRatePct >= 0 && d.taxRatePct <= 50 &&
+        d.applyDiscountToTaxes is bool &&
+        d.allowCouponStacking is bool &&
+        d.incompatibleCoupons is list && d.incompatibleCoupons.size() <= 50 &&
+        d.referralRewardInr is number && d.referralRewardInr >= 0 && d.referralRewardInr <= 50000 &&
+        isNonEmptyStr(d.supportEmail, 160) &&
+        isStr(d.supportPhone, 40) &&
+        isStr(d.termsSummary, 1000) &&
+        isStr(d.updatedByEmail, 160) &&
+        isValidTs(d.updatedAt);
+    }
+
+    // ===============================================================
+    // High-Performance Async Report Jobs & Calculation Cache Rules
+    // ===============================================================
+    function isValidReportJob(d, jobId) {
+      return d.jobId == jobId &&
+        isNonEmptyStr(d.userId, 128) &&
+        isStr(d.userEmail, 160) &&
+        isNonEmptyStr(d.reportId, 128) &&
+        isNonEmptyStr(d.reportFormat, 64) &&
+        isStr(d.businessName, 200) &&
+        isNonEmptyStr(d.idempotencyKey, 160) &&
+        d.status in ['QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED'] &&
+        d.progressPct is int && d.progressPct >= 0 && d.progressPct <= 100 &&
+        isNonEmptyStr(d.stageLabel, 200) &&
+        (!('estimatedSecondsRemaining' in d) || (d.estimatedSecondsRemaining is int && d.estimatedSecondsRemaining >= 0 && d.estimatedSecondsRemaining <= 3600)) &&
+        d.retryCount is int && d.retryCount >= 0 && d.retryCount <= 20 &&
+        isStr(d.errorMessage, 500) &&
+        d.createdAtMs is int && d.createdAtMs >= 0 &&
+        (!('completedAtMs' in d) || (d.completedAtMs is int && d.completedAtMs >= 0)) &&
+        isValidTs(d.createdAt) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function isValidCalculationCacheEntry(d, cacheKey) {
+      return d.cacheKey == cacheKey &&
+        isNonEmptyStr(d.engineVersion, 64) &&
+        isNonEmptyStr(d.configVersion, 64) &&
+        isNonEmptyStr(d.calculationOutputJson, 200000) &&
+        d.hitCount is int && d.hitCount >= 0 &&
+        d.expiresAtMs is int && d.expiresAtMs >= 0 &&
+        !('applicantBusinessName' in d) &&
+        !('proprietorName' in d) &&
+        !('userEmail' in d) &&
+        !('mobileNumber' in d) &&
+        !('panNumber' in d) &&
+        isValidTs(d.updatedAt);
+    }
+
+    function isValidCalculationCacheStats(d) {
+      return d.hits is int && d.hits >= 0 &&
+        d.misses is int && d.misses >= 0 &&
+        d.coalescedHits is int && d.coalescedHits >= 0 &&
+        d.activeEntries is int && d.activeEntries >= 0 &&
+        isNonEmptyStr(d.engineVersion, 64) &&
+        isNonEmptyStr(d.configVersion, 64) &&
+        isValidTs(d.updatedAt);
+    }
+
+    // ===============================================================
+    // Existing Collection Rules
     // ===============================================================
     match /config/pricing {
       allow read: if isAuthenticated();
@@ -275,6 +475,131 @@ service cloud.firestore {
       allow get, list: if isAdmin();
       allow create: if isAdmin() && isValidAuditLogCreate(auditId);
       allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // Project Pro Loyalty Membership Collection Rules
+    // ===============================================================
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) &&
+        isValidUserAccount(request.resource.data, userId) &&
+        request.resource.data.referralRewardBalanceInr == 0 &&
+        request.resource.data.referredByUid == '' &&
+        request.resource.data.referredByCode == '';
+      allow update: if isValidUserAccount(request.resource.data, userId) &&
+        request.resource.data.createdAt == resource.data.createdAt && (
+          isAdmin() || (
+            isOwner(userId) &&
+            request.resource.data.referralRewardBalanceInr == resource.data.referralRewardBalanceInr &&
+            request.resource.data.referredByUid == resource.data.referredByUid &&
+            request.resource.data.referredByCode == resource.data.referredByCode &&
+            (resource.data.referralCode == '' || request.resource.data.referralCode == resource.data.referralCode)
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Backend Admin SDK & Admins control membership writes; customers have read-only access
+    match /memberships/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidMembership(request.resource.data, userId);
+      allow update: if isAdmin() &&
+        isValidMembership(request.resource.data, userId) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    match /membership_history/{historyId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAdmin() && isValidMembershipHistory(request.resource.data, historyId);
+      allow update, delete: if false;
+    }
+
+    match /report_transactions/{transactionId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAdmin() && isValidReportTransaction(request.resource.data, transactionId);
+      allow update: if isAdmin() &&
+        isValidReportTransaction(request.resource.data, transactionId) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    match /referral_codes/{code} {
+      allow get: if isAuthenticated();
+      allow list: if isAdmin();
+      allow create: if isAuthenticated() &&
+        isValidReferralCode(request.resource.data, code) &&
+        (isAdmin() || (request.resource.data.userId == request.auth.uid && request.resource.data.activeFlag == true));
+      allow update: if isAdmin() &&
+        isValidReferralCode(request.resource.data, code) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    match /referral_transactions/{refTxnId} {
+      allow get, list: if isAuthenticated() && (
+        resource.data.referrerUid == request.auth.uid ||
+        resource.data.referredUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isAdmin() && isValidReferralTransaction(request.resource.data, refTxnId);
+      allow update: if isAdmin() &&
+        isValidReferralTransaction(request.resource.data, refTxnId) &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    match /membership_notifications/{notifId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAdmin() && isValidMembershipNotification(request.resource.data, notifId);
+      allow update: if isAuthenticated() &&
+        isValidMembershipNotification(request.resource.data, notifId) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.type == resource.data.type &&
+        request.resource.data.title == resource.data.title &&
+        request.resource.data.message == resource.data.message &&
+        request.resource.data.idempotencyKey == resource.data.idempotencyKey &&
+        (isOwner(resource.data.userId) || isAdmin());
+      allow delete: if false;
+    }
+
+    match /membership_settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAdmin() && isValidMembershipSettings(request.resource.data);
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Async Report Generation Jobs & Server-Only Calculation Cache
+    // ===============================================================
+    match /report_jobs/{jobId} {
+      allow get, list: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() &&
+        isValidReportJob(request.resource.data, jobId) &&
+        request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() &&
+        isValidReportJob(request.resource.data, jobId) &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow delete: if false;
+    }
+
+    // Strictly backend/admin-only: customers NEVER read or write shared calculation cache directly
+    match /calculation_cache/{cacheKey} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidCalculationCacheEntry(request.resource.data, cacheKey);
+      allow delete: if isAdmin();
+    }
+
+    match /calculation_cache_stats/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidCalculationCacheStats(request.resource.data);
+      allow delete: if false;
     }
   }
 }

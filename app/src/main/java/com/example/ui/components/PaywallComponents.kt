@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -17,18 +18,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,8 +59,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.core.graphics.withRotation
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -68,8 +78,11 @@ import com.example.billing.ReportPackageTier
 import com.example.billing.SavedReportRecord
 import com.example.billing.TestCheckoutOutcome
 import com.example.engine.FormatUtils
+import com.example.loyalty.LoyaltyPricingQuote
+import com.example.loyalty.MembershipStatus
 import com.example.ui.theme.LedgerNumberStyle
 import com.example.viewmodel.CheckoutPhase
+import com.example.viewmodel.LoanReportUiState
 import com.example.viewmodel.CheckoutSessionState
 
 /**
@@ -82,9 +95,9 @@ fun PreviewWatermarkOverlay(
     modifier: Modifier = Modifier
 ) {
     if (!visible) return
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val paint = android.graphics.Paint().apply {
-            color = android.graphics.Color.argb(38, 185, 28, 28) // Subtle crisp crimson ledger watermark
+    val paint = remember {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.argb(42, 185, 28, 28) // Crisp crimson ledger preview watermark
             textSize = 36f
             isAntiAlias = true
             typeface = android.graphics.Typeface.create(
@@ -93,23 +106,24 @@ fun PreviewWatermarkOverlay(
             )
             textAlign = android.graphics.Paint.Align.CENTER
         }
+    }
+    Canvas(modifier = modifier.fillMaxSize()) {
         val text = "PREVIEW – PAYMENT REQUIRED"
         drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
-            nc.save()
-            nc.rotate(-30f, size.width / 2f, size.height / 2f)
-            val stepY = 230f
-            val stepX = 520f
-            var y = -size.height * 0.5f
-            while (y < size.height * 1.6f) {
-                var x = -size.width * 0.5f
-                while (x < size.width * 1.6f) {
-                    nc.drawText(text, x, y, paint)
-                    x += stepX
+            nc.withRotation(-30f, size.width / 2f, size.height / 2f) {
+                val stepY = 280f
+                val stepX = 620f
+                var y = -size.height * 0.35f
+                while (y < size.height * 1.45f) {
+                    var x = -size.width * 0.35f
+                    while (x < size.width * 1.45f) {
+                        drawText(text, x, y, paint)
+                        x += stepX
+                    }
+                    y += stepY
                 }
-                y += stepY
             }
-            nc.restore()
         }
     }
 }
@@ -124,10 +138,14 @@ fun PayAndDownloadBanner(
     pricing: PricingConfig,
     onPayClick: () -> Unit,
     onDownloadClick: () -> Unit,
+    onPreviewPdfClick: (() -> Unit)? = null,
+    previewButtonLabel: String = "Watch Watermarked PDF (View Only)",
+    showDownloadButton: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val isPaid = activeReport?.paidUnlocked == true
-    val tier = activeReport?.tierEnum ?: ReportPackageTier.NONE
+    val isFreeMode = LoanReportUiState.FREE_FOR_ALL_MODE
+    val isPaid = isFreeMode || activeReport?.paidUnlocked == true
+    val tier = if (isFreeMode) ReportPackageTier.WITH_CMA_EXCEL else (activeReport?.tierEnum ?: ReportPackageTier.NONE)
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -154,20 +172,20 @@ fun PayAndDownloadBanner(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isPaid) {
-                            "PAID & UNLOCKED • ${tier.displayName}"
-                        } else {
-                            "PREVIEW – PAYMENT REQUIRED"
+                        text = when {
+                            isFreeMode -> "FREE ACCESS ENABLED • All Reports Unlocked"
+                            isPaid -> "PAID & UNLOCKED • ${tier.displayName}"
+                            else -> "PREVIEW – PAYMENT REQUIRED"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = if (isPaid) Color(0xFF14532D) else Color(0xFF9A3412)
                     )
                     Text(
-                        text = if (isPaid) {
-                            "Download or revise this report anytime without paying again."
-                        } else {
-                            "Pay per report starting at ${FormatUtils.formatInr(pricing.basicReportPriceInr)} • No subscriptions"
+                        text = when {
+                            isFreeMode -> "Download clean PDFs, CMA 1–6 Analytics, Excel workbooks & CSV schedules for free."
+                            isPaid -> "Download or revise this report anytime without paying again."
+                            else -> "Watch full watermarked PDF before paying • Screenshots & downloads locked until min. ${FormatUtils.formatInr(pricing.priceForPackage(ReportPackageTier.BASIC), false)} payment"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -175,36 +193,103 @@ fun PayAndDownloadBanner(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (!isPaid || tier != ReportPackageTier.WITH_CMA_EXCEL) {
-                    Button(
-                        onClick = onPayClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary
-                        ),
+            if (isFreeMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onPreviewPdfClick != null) {
+                        OutlinedButton(
+                            onClick = onPreviewPdfClick,
+                            border = BorderStroke(1.dp, Color(0xFF1E7E34)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("banner_preview_watermarked_pdf_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Visibility,
+                                contentDescription = null,
+                                tint = Color(0xFF1E7E34),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Preview PDF",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xFF14532D)
+                            )
+                        }
+                    }
+                    if (showDownloadButton) {
+                        Button(
+                            onClick = onDownloadClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF1E7E34),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("banner_go_to_downloads_button")
+                        ) {
+                            Text("Download Files", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            } else {
+                if (!isPaid && onPreviewPdfClick != null) {
+                    OutlinedButton(
+                        onClick = onPreviewPdfClick,
+                        border = BorderStroke(1.dp, Color(0xFFD97706)),
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("pay_and_download_report_button")
+                            .fillMaxWidth()
+                            .testTag("banner_preview_watermarked_pdf_button")
                     ) {
-                        Icon(Icons.Default.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = Icons.Default.Visibility,
+                            contentDescription = null,
+                            tint = Color(0xFFB45309),
+                            modifier = Modifier.size(16.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (isPaid) "Upgrade Package" else "Pay & Download Report",
-                            style = MaterialTheme.typography.labelLarge
+                            text = previewButtonLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFF9A3412)
                         )
                     }
                 }
-                if (isPaid) {
-                    OutlinedButton(
-                        onClick = onDownloadClick,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("banner_go_to_downloads_button")
-                    ) {
-                        Text("Download Files")
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (!isPaid || tier != ReportPackageTier.WITH_CMA_EXCEL) {
+                        Button(
+                            onClick = onPayClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pay_and_download_report_button")
+                        ) {
+                            Icon(Icons.Default.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isPaid) "Upgrade Package" else "Pay & Download Report",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                    if (isPaid && showDownloadButton) {
+                        OutlinedButton(
+                            onClick = onDownloadClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("banner_go_to_downloads_button")
+                        ) {
+                            Text("Download Files")
+                        }
                     }
                 }
             }
@@ -274,6 +359,7 @@ fun PayPerReportCheckoutDialog(
     onSelectTier: (ReportPackageTier) -> Unit,
     onToggleAddOn: (String) -> Unit,
     onSelectMethod: (PaymentMethodOption) -> Unit,
+    onCouponCodeChange: (String) -> Unit = {},
     onCreateOrder: () -> Unit,
     onExecutePayment: (TestCheckoutOutcome) -> Unit,
     onRetryFailedPayment: () -> Unit,
@@ -284,11 +370,15 @@ fun PayPerReportCheckoutDialog(
     val enabledAddOns = remember(pricing.addOnServicesJson) {
         pricing.parseAddOns().filter { it.enabled }
     }
-    val payableAmount = pricing.calculatePayableInr(
+    val loyaltyQuote: LoyaltyPricingQuote? = checkout.loyaltyQuote
+    val basePayableAmount = pricing.calculatePayableInr(
         tier = checkout.selectedTier,
         selectedAddOnIds = checkout.selectedAddOnIds,
         alreadyPaidCreditInr = alreadyPaidCreditInr
     )
+    val payableAmount = loyaltyQuote?.finalPayableInr ?: basePayableAmount
+
+    var showOptionalAddOns by remember { mutableStateOf(checkout.selectedAddOnIds.isNotEmpty()) }
 
     Dialog(
         onDismissRequest = { if (!checkout.isBusy) onDismiss() },
@@ -314,17 +404,38 @@ fun PayPerReportCheckoutDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pay & Download Report",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "${businessName.ifBlank { "New Business Project" }} • Loan ${FormatUtils.formatInrCompact(loanAmount)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFFEF3C7),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = Color(0xFFB45309),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Unlock Premium Report",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${businessName.ifBlank { "New Business Project" }} • ${FormatUtils.formatInrCompact(loanAmount)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -340,26 +451,56 @@ fun PayPerReportCheckoutDialog(
                     }
                 }
 
+                // Clean 2-Step Checkout Progress Bar
+                val isStep2 = checkout.phase == CheckoutPhase.GATEWAY_PAYMENT || checkout.phase == CheckoutPhase.SUCCESS
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("checkout_step_indicator"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CheckoutStepPill(
+                        stepNumber = "1",
+                        label = "Select Plan",
+                        isActive = checkout.phase == CheckoutPhase.SELECT_PACKAGE,
+                        isCompleted = isStep2,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.width(18.dp),
+                        color = if (isStep2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    )
+                    CheckoutStepPill(
+                        stepNumber = "2",
+                        label = "Pay & Unlock",
+                        isActive = checkout.phase == CheckoutPhase.GATEWAY_PAYMENT,
+                        isCompleted = checkout.phase == CheckoutPhase.SUCCESS,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 when (checkout.phase) {
                     CheckoutPhase.SELECT_PACKAGE -> {
                         Text(
-                            text = "1. Choose Report Package (One-Time Per Report)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "One-Time Per Report • Instant PDF Unlock",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        ReportPackageTier.purchasableTiers.forEach { tier ->
+                        ReportPackageTier.checkoutTiers.forEach { tier ->
                             val alreadyOwned = alreadyUnlockedTier.rank >= tier.rank
                             val selected = checkout.selectedTier == tier
                             val price = pricing.priceForPackage(tier)
+                            val isPrimaryPremium = tier == ReportPackageTier.WITH_CMA
 
                             Card(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (selected) {
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
                                     } else {
                                         MaterialTheme.colorScheme.surface
                                     }
@@ -376,19 +517,43 @@ fun PayPerReportCheckoutDialog(
                                 Row(
                                     modifier = Modifier.padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     RadioButton(
                                         selected = selected,
                                         enabled = !alreadyOwned,
                                         onClick = { onSelectTier(tier) }
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = tier.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = tier.displayName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isPrimaryPremium && !alreadyOwned) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(5.dp),
+                                                    color = Color(0xFFFEF3C7)
+                                                ) {
+                                                    Text(
+                                                        text = "POPULAR",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF92400E),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Text(
                                             text = if (alreadyOwned) "Already unlocked for this report" else tier.description,
                                             style = MaterialTheme.typography.bodySmall,
@@ -396,7 +561,7 @@ fun PayPerReportCheckoutDialog(
                                         )
                                     }
                                     Text(
-                                        text = FormatUtils.formatInr(price),
+                                        text = FormatUtils.formatInr(price, false),
                                         style = LedgerNumberStyle,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
@@ -405,75 +570,226 @@ fun PayPerReportCheckoutDialog(
                             }
                         }
 
+                        // Collapsible Optional Add-On Services (collapsed by default for clean checkout)
                         if (enabledAddOns.isNotEmpty()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Optional Additional Report Services",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            enabledAddOns.forEach { addOn ->
-                                val checked = addOn.id in checkout.selectedAddOnIds
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { showOptionalAddOns = !showOptionalAddOns }
+                                    .testTag("checkout_toggle_addons")
+                            ) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onToggleAddOn(addOn.id) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = { onToggleAddOn(addOn.id) },
-                                            modifier = Modifier.testTag("addon_check_${addOn.id}")
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(addOn.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                            if (addOn.description.isNotBlank()) {
-                                                Text(addOn.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = if (checkout.selectedAddOnIds.isEmpty()) {
+                                            "Optional Add-On Services (${enabledAddOns.size} available)"
+                                        } else {
+                                            "Optional Add-On Services (${checkout.selectedAddOnIds.size} selected)"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Icon(
+                                        imageVector = if (showOptionalAddOns) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (showOptionalAddOns) "Hide optional add-ons" else "Show optional add-ons",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(visible = showOptionalAddOns) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    enabledAddOns.forEach { addOn ->
+                                        val checked = addOn.id in checkout.selectedAddOnIds
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clickable { onToggleAddOn(addOn.id) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Checkbox(
+                                                    checked = checked,
+                                                    onCheckedChange = { onToggleAddOn(addOn.id) },
+                                                    modifier = Modifier.testTag("addon_check_${addOn.id}")
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(addOn.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                                    if (addOn.description.isNotBlank()) {
+                                                        Text(addOn.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                                Text(
+                                                    text = "+${FormatUtils.formatInr(addOn.priceInr, false)}",
+                                                    style = LedgerNumberStyle,
+                                                    color = MaterialTheme.colorScheme.secondary
+                                                )
                                             }
                                         }
-                                        Text(
-                                            text = "+${FormatUtils.formatInr(addOn.priceInr)}",
-                                            style = LedgerNumberStyle,
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Payable summary card
+                        // Optional coupon input with automatic loyalty incompatibility check
+                        OutlinedTextField(
+                            value = checkout.couponCodeInput,
+                            onValueChange = { onCouponCodeChange(it.uppercase().take(24)) },
+                            label = { Text("Promo Coupon Code (Optional)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("checkout_coupon_input")
+                        )
+
+                        if (loyaltyQuote != null && loyaltyQuote.couponBlockedReason.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFFEF3C7),
+                                border = BorderStroke(1.dp, Color(0xFFFCD34D)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = loyaltyQuote.couponBlockedReason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF92400E),
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+
+                        // Itemized Payable & Loyalty Discount Summary Card
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxWidth()
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("checkout_pricing_breakdown_card")
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                if (loyaltyQuote != null && loyaltyQuote.discountPct > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = Color(0xFFECFDF5),
+                                        border = BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Loyalty Member (${loyaltyQuote.membershipId})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF065F46)
+                                            )
+                                            Text(
+                                                text = "${loyaltyQuote.discountPct}% OFF APPLIED",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF0E7A53)
+                                            )
+                                        }
+                                    }
+                                } else if (loyaltyQuote != null && (loyaltyQuote.membershipStatus == MembershipStatus.SUSPENDED || loyaltyQuote.membershipStatus == MembershipStatus.REVOKED)) {
+                                    Text(
+                                        text = "Loyalty Membership is ${loyaltyQuote.membershipStatus.label} — discount not applicable.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Original Report Charge", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = FormatUtils.formatInr(loyaltyQuote?.eligibleReportChargeInr ?: pricing.priceForPackage(checkout.selectedTier), false),
+                                        style = LedgerNumberStyle
+                                    )
+                                }
+                                if ((loyaltyQuote?.addOnChargeInr ?: 0.0) > 0.0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Optional Add-Ons (Not Discounted)", style = MaterialTheme.typography.bodySmall)
+                                        Text(FormatUtils.formatInr(loyaltyQuote?.addOnChargeInr ?: 0.0, false), style = LedgerNumberStyle)
+                                    }
+                                }
                                 if (alreadyPaidCreditInr > 0.0) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text("Previous Payment Credit", style = MaterialTheme.typography.bodySmall)
-                                        Text("-${FormatUtils.formatInr(alreadyPaidCreditInr)}", style = LedgerNumberStyle)
+                                        Text("-${FormatUtils.formatInr(alreadyPaidCreditInr, false)}", style = LedgerNumberStyle)
                                     }
                                 }
+                                if (loyaltyQuote != null && loyaltyQuote.discountAmountInr > 0.0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Loyalty Discount (${loyaltyQuote.discountPct}%)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF0E7A53)
+                                        )
+                                        Text(
+                                            text = "-${FormatUtils.formatInr(loyaltyQuote.discountAmountInr)}",
+                                            style = LedgerNumberStyle,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0E7A53)
+                                        )
+                                    }
+                                }
+                                if (loyaltyQuote != null && loyaltyQuote.taxRatePct > 0.0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Applicable GST (${FormatUtils.formatDecimal(loyaltyQuote.taxRatePct)}%)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(FormatUtils.formatInr(loyaltyQuote.taxAmountInr), style = LedgerNumberStyle)
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Total Payable (One-Time)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        text = "Final Payable Amount",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = FormatUtils.formatInr(payableAmount),
@@ -483,7 +799,7 @@ fun PayPerReportCheckoutDialog(
                                     )
                                 }
                                 Text(
-                                    text = "Gateway: ${gatewayProvider.displayName} • ${gatewayMode.displayName} • No auto-renewal",
+                                    text = "Instant unlock via ${gatewayProvider.displayName} • Discount verified server-side",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -501,7 +817,9 @@ fun PayPerReportCheckoutDialog(
                             OutlinedButton(
                                 onClick = onDismiss,
                                 enabled = !checkout.isBusy,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Text("Cancel")
                             }
@@ -509,7 +827,8 @@ fun PayPerReportCheckoutDialog(
                                 onClick = onCreateOrder,
                                 enabled = !checkout.isBusy && alreadyUnlockedTier.rank < checkout.selectedTier.rank,
                                 modifier = Modifier
-                                    .weight(1.4f)
+                                    .weight(1.45f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("proceed_to_payment_gateway_button")
                             ) {
                                 if (checkout.isBusy) {
@@ -521,7 +840,7 @@ fun PayPerReportCheckoutDialog(
                                     Spacer(Modifier.width(8.dp))
                                     Text("Creating Order...")
                                 } else {
-                                    Text("Continue • ${FormatUtils.formatInr(payableAmount)}")
+                                    Text("Continue • ${FormatUtils.formatInr(payableAmount, false)}")
                                 }
                             }
                         }
@@ -779,6 +1098,7 @@ fun PayPerReportCheckoutDialog(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .testTag("checkout_done_download_button")
                         ) {
                             Text("Go to Downloads")
@@ -786,6 +1106,63 @@ fun PayPerReportCheckoutDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CheckoutStepPill(
+    stepNumber: String,
+    label: String,
+    isActive: Boolean,
+    isCompleted: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val activeBg = when {
+        isCompleted -> Color(0xFFDCFCE7)
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    }
+    val circleColor = when {
+        isCompleted -> Color(0xFF15803D)
+        isActive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outline
+    }
+    val labelColor = when {
+        isCompleted -> Color(0xFF166534)
+        isActive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = activeBg,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(20.dp)
+                    .background(circleColor, CircleShape)
+            ) {
+                Text(
+                    text = if (isCompleted) "✓" else stepNumber,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isActive || isCompleted) FontWeight.Bold else FontWeight.Medium,
+                color = labelColor
+            )
         }
     }
 }

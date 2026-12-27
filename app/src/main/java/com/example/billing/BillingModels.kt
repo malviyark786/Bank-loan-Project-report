@@ -1,6 +1,7 @@
 package com.example.billing
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.example.model.ProjectInput
 import com.example.viewmodel.ExportKind
 import com.google.firebase.Timestamp
@@ -17,21 +18,31 @@ enum class ReportPackageTier(
     val description: String,
     val rank: Int
 ) {
-    NONE("NONE", "Free Preview", "Preview", "Watermarked preview of all 22 sections & CMA schedules", 0),
-    BASIC("BASIC", "Basic Project Report", "Basic Report", "Unwatermarked 22-section bank Project Report PDF", 1),
-    WITH_CMA("WITH_CMA", "Project Report + CMA", "Report + CMA", "Full Project Report PDF + Dedicated CMA 1–6 & MPBF PDF", 2),
+    NONE("NONE", "Standard Free Report", "Free", "Free Standard Bank Loan Project Report (No CMA)", 0),
+    BASIC("BASIC", "Basic Project Report", "Basic Report", "Standard Bank Loan Project Report PDF", 1),
+    WITH_CMA(
+        "WITH_CMA",
+        "Premium Project Report + CMA",
+        "Premium ₹1,000",
+        "Complete Standard Report + Full RBI CMA Forms I–VII, Ratio Analysis, Balance Sheet Analysis, Break-Even & Stress Testing",
+        2
+    ),
     WITH_CMA_EXCEL(
         "WITH_CMA_EXCEL",
-        "Project Report + CMA + Excel",
-        "Complete Bundle",
-        "Full Project Report PDF + CMA PDF + 14-Sheet Editable Excel (.xlsx)",
+        "Premium Report + CMA + Excel & CSV",
+        "Premium + Excel",
+        "Full Premium Report + CMA PDF + 16-Sheet Excel (.xlsx) & CSV Schedules",
         3
     );
 
     fun allowsExport(kind: ExportKind): Boolean = when (kind) {
-        ExportKind.PROJECT_REPORT_PDF -> rank >= BASIC.rank
+        ExportKind.STANDARD_LOAN_REPORT_PDF -> true
+        ExportKind.FINANCIAL_PROJECTION_PDF -> rank >= BASIC.rank
+        ExportKind.PROJECT_REPORT_PDF,
         ExportKind.CMA_PDF -> rank >= WITH_CMA.rank
-        ExportKind.EXCEL_WORKBOOK -> rank >= WITH_CMA_EXCEL.rank
+        ExportKind.EXCEL_WORKBOOK,
+        ExportKind.AMORTIZATION_CSV,
+        ExportKind.FINANCIAL_PROJECTIONS_CSV -> rank >= WITH_CMA_EXCEL.rank
     }
 
     companion object {
@@ -39,6 +50,7 @@ enum class ReportPackageTier(
             entries.firstOrNull { it.code == code } ?: NONE
 
         val purchasableTiers: List<ReportPackageTier> = listOf(BASIC, WITH_CMA, WITH_CMA_EXCEL)
+        val checkoutTiers: List<ReportPackageTier> = listOf(WITH_CMA, WITH_CMA_EXCEL)
     }
 }
 
@@ -102,6 +114,7 @@ enum class AuditAction(val code: String, val label: String) {
     UPDATE_PRICING("UPDATE_PRICING", "Update Pricing / Gateway")
 }
 
+@Immutable
 data class AddOnService(
     val id: String,
     val name: String,
@@ -110,12 +123,13 @@ data class AddOnService(
     val enabled: Boolean = true
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class PricingConfig(
-    val basicReportPriceInr: Double = 299.0,
-    val reportWithCmaPriceInr: Double = 599.0,
-    val reportWithCmaExcelPriceInr: Double = 999.0,
+    val basicReportPriceInr: Double = 1000.0,
+    val reportWithCmaPriceInr: Double = 1000.0,
+    val reportWithCmaExcelPriceInr: Double = 1499.0,
     val addOnServicesJson: String = defaultAddOnsJson(),
     val gatewayProvider: String = GatewayProvider.RAZORPAY.code,
     val gatewayMode: String = GatewayMode.TEST.code,
@@ -125,11 +139,29 @@ data class PricingConfig(
     val updatedByEmail: String = "",
     val updatedAt: Timestamp? = null
 ) {
-    fun priceForPackage(tier: ReportPackageTier): Double = when (tier) {
-        ReportPackageTier.NONE -> 0.0
-        ReportPackageTier.BASIC -> basicReportPriceInr
-        ReportPackageTier.WITH_CMA -> reportWithCmaPriceInr
-        ReportPackageTier.WITH_CMA_EXCEL -> reportWithCmaExcelPriceInr
+    /**
+     * Ensures every purchasable package satisfies the mandatory minimum ₹1,000 floor,
+     * even when older Firestore pricing documents are loaded.
+     */
+    fun sanitizedWithMinimumFloor(): PricingConfig {
+        val safeBasic = basicReportPriceInr.coerceAtLeast(MINIMUM_PAYMENT_INR)
+        val safeCma = reportWithCmaPriceInr.coerceAtLeast(safeBasic)
+        val safeExcel = reportWithCmaExcelPriceInr.coerceAtLeast(safeCma)
+        return copy(
+            basicReportPriceInr = safeBasic,
+            reportWithCmaPriceInr = safeCma,
+            reportWithCmaExcelPriceInr = safeExcel
+        )
+    }
+
+    fun priceForPackage(tier: ReportPackageTier): Double {
+        val safe = sanitizedWithMinimumFloor()
+        return when (tier) {
+            ReportPackageTier.NONE -> 0.0
+            ReportPackageTier.BASIC -> safe.basicReportPriceInr
+            ReportPackageTier.WITH_CMA -> safe.reportWithCmaPriceInr
+            ReportPackageTier.WITH_CMA_EXCEL -> safe.reportWithCmaExcelPriceInr
+        }
     }
 
     fun parseAddOns(): List<AddOnService> {
@@ -138,15 +170,23 @@ data class PricingConfig(
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
-                    add(
-                        AddOnService(
-                            id = obj.optString("id", "addon_$i"),
-                            name = obj.optString("name", "Additional Service"),
-                            description = obj.optString("description", ""),
-                            priceInr = obj.optDouble("priceInr", 0.0),
-                            enabled = obj.optBoolean("enabled", true)
+                    val id = obj.optString("id", "addon_$i")
+                    val name = obj.optString("name", "Additional Service")
+                    val isDeprecatedCaOption = id.equals("ca_review", ignoreCase = true) ||
+                        name.contains("CA Cert", ignoreCase = true) ||
+                        name.contains("CA Certified", ignoreCase = true) ||
+                        name.contains("Chartered Accountant", ignoreCase = true)
+                    if (!isDeprecatedCaOption) {
+                        add(
+                            AddOnService(
+                                id = id,
+                                name = name,
+                                description = obj.optString("description", ""),
+                                priceInr = obj.optDouble("priceInr", 0.0),
+                                enabled = obj.optBoolean("enabled", true)
+                            )
                         )
-                    )
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -164,18 +204,13 @@ data class PricingConfig(
             .filter { it.enabled && it.id in selectedAddOnIds }
             .sumOf { it.priceInr }
         val gross = packagePrice + addOnTotal
-        return (gross - alreadyPaidCreditInr).coerceAtLeast(1.0)
+        val minimumRequired = if (alreadyPaidCreditInr <= 0.0) MINIMUM_PAYMENT_INR else 1.0
+        return (gross - alreadyPaidCreditInr).coerceAtLeast(minimumRequired)
     }
 
     companion object {
+        const val MINIMUM_PAYMENT_INR = 1000.0
         fun defaultAddOns(): List<AddOnService> = listOf(
-            AddOnService(
-                id = "ca_review",
-                name = "CA Certification Review Checklist",
-                description = "Detailed bank officer query readiness & document attestation checklist",
-                priceInr = 249.0,
-                enabled = true
-            ),
             AddOnService(
                 id = "subsidy_note",
                 name = "PMEGP / MUDRA / CGTMSE Eligibility Note",
@@ -209,10 +244,11 @@ data class PricingConfig(
         }
 
         fun defaultAddOnsJson(): String =
-            """[{"id":"ca_review","name":"CA Certification Review Checklist","description":"Detailed bank officer query readiness & document attestation checklist","priceInr":249.0,"enabled":true},{"id":"subsidy_note","name":"PMEGP / MUDRA / CGTMSE Eligibility Note","description":"Scheme-aligned subsidy & collateral coverage annexure","priceInr":149.0,"enabled":true},{"id":"executive_pitch","name":"Bank Branch Sanction Summary Sheet","description":"1-page credit manager ratio & collateral highlights cover note","priceInr":199.0,"enabled":true}]"""
+            """[{"id":"subsidy_note","name":"PMEGP / MUDRA / CGTMSE Eligibility Note","description":"Scheme-aligned subsidy & collateral coverage annexure","priceInr":149.0,"enabled":true},{"id":"executive_pitch","name":"Bank Branch Sanction Summary Sheet","description":"1-page credit manager ratio & collateral highlights cover note","priceInr":199.0,"enabled":true}]"""
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class SavedReportRecord(
@@ -257,6 +293,7 @@ data class SavedReportRecord(
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class PaymentOrderRecord(
@@ -273,6 +310,13 @@ data class PaymentOrderRecord(
     val addOnIds: List<String> = emptyList(),
     val addOnSummary: String = "",
     val priceInr: Double = 0.0,
+    val originalPriceInr: Double = 0.0,
+    val membershipId: String = "",
+    val membershipDiscountPct: Int = 0,
+    val membershipDiscountAmountInr: Double = 0.0,
+    val taxRatePct: Double = 0.0,
+    val taxAmountInr: Double = 0.0,
+    val couponCode: String = "",
     val gatewayProvider: String = GatewayProvider.RAZORPAY.code,
     val gatewayMode: String = GatewayMode.TEST.code,
     val gatewayOrderId: String = "",
@@ -291,6 +335,7 @@ data class PaymentOrderRecord(
     val tierEnum: ReportPackageTier get() = ReportPackageTier.fromCode(reportPackage)
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class PaymentAuditLogRecord(
@@ -307,6 +352,7 @@ data class PaymentAuditLogRecord(
     val createdAt: Timestamp? = null
 )
 
+@Immutable
 data class SalesReportSummary(
     val totalOrders: Int,
     val paidOrders: Int,

@@ -69,6 +69,8 @@ import com.example.billing.PricingConfig
 import com.example.billing.ReportPackageTier
 import com.example.billing.SalesReportSummary
 import com.example.engine.FormatUtils
+import com.example.ui.components.AdminCacheTab
+import com.example.ui.components.AdminLoyaltyTab
 import com.example.ui.components.KpiMetricTile
 import com.example.ui.components.NumericInputField
 import com.example.ui.theme.LedgerNumberStyle
@@ -93,7 +95,7 @@ fun AdminPanelScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Pricing & Add-Ons", "Gateway Config", "Transactions", "Sales & Audit")
+    val tabs = listOf("Pricing & Add-Ons", "Gateway Config", "Transactions", "Sales & Audit", "Loyalty & Members", "Engine & Cache")
 
     Column(modifier = modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
@@ -166,6 +168,22 @@ fun AdminPanelScreen(
                 orders = state.adminAllOrders,
                 auditLogs = state.adminAuditLogs
             )
+            4 -> AdminLoyaltyTab(
+                settings = state.membershipSettings,
+                memberships = state.adminAllMemberships,
+                onSaveSettings = { cfg -> viewModel.adminSaveMembershipSettings(cfg) },
+                onChangeStatus = { member, status, reason ->
+                    viewModel.adminChangeMembershipStatus(member, status, reason)
+                },
+                onEvaluateRenewal = { member -> viewModel.adminEvaluateMembershipRenewal(member) }
+            )
+            5 -> AdminCacheTab(
+                localStats = state.adminCacheStats,
+                remoteStats = state.adminRemoteCacheStats,
+                isClearing = state.isClearingCache,
+                onRefresh = { viewModel.adminRefreshCacheStats() },
+                onClearCache = { bumpVersion -> viewModel.adminClearCalculationCache(bumpVersion) }
+            )
         }
     }
 }
@@ -200,7 +218,7 @@ private fun AdminPricingTab(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Users pay per final report only. Monthly and annual subscriptions are disabled.",
+                    text = "Users preview watermarked reports first and pay per report (minimum ₹1,000) to unlock downloads. Subscriptions are disabled.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -320,16 +338,20 @@ private fun AdminPricingTab(
 
         Button(
             onClick = {
-                val basic = basicText.toDoubleOrNull()?.coerceIn(1.0, 500_000.0) ?: pricing.basicReportPriceInr
-                val cma = cmaText.toDoubleOrNull()?.coerceIn(1.0, 500_000.0) ?: pricing.reportWithCmaPriceInr
-                val excel = excelText.toDoubleOrNull()?.coerceIn(1.0, 500_000.0) ?: pricing.reportWithCmaExcelPriceInr
+                val minFloor = PricingConfig.MINIMUM_PAYMENT_INR
+                val basic = basicText.toDoubleOrNull()?.coerceIn(minFloor, 500_000.0)
+                    ?: pricing.priceForPackage(ReportPackageTier.BASIC)
+                val cma = cmaText.toDoubleOrNull()?.coerceIn(basic, 500_000.0)
+                    ?: pricing.priceForPackage(ReportPackageTier.WITH_CMA)
+                val excel = excelText.toDoubleOrNull()?.coerceIn(cma, 500_000.0)
+                    ?: pricing.priceForPackage(ReportPackageTier.WITH_CMA_EXCEL)
                 onSave(
                     pricing.copy(
                         basicReportPriceInr = basic,
                         reportWithCmaPriceInr = cma,
                         reportWithCmaExcelPriceInr = excel,
                         addOnServicesJson = PricingConfig.serializeAddOns(addOns)
-                    ),
+                    ).sanitizedWithMinimumFloor(),
                     changeNote
                 )
             },

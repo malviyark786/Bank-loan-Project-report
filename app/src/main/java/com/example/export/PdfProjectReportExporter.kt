@@ -1,15 +1,26 @@
 package com.example.export
 
+import com.example.engine.BreakEvenCalculator
+import com.example.engine.BreakEvenSafetyBand
+import com.example.engine.DetailedCmaBuilder
+import com.example.engine.DetailedPnLBuilder
+import com.example.engine.DscrCashFlowCalculator
 import com.example.engine.FormatUtils
+import com.example.engine.ProjectDetailsBuilder
 import com.example.model.ChecklistItem
+import com.example.model.CompactPdfSection
 import com.example.model.ConsultantProfile
 import com.example.model.LoanType
 import com.example.model.ProjectReportOutput
-import com.example.model.ValidationSeverity
 import java.io.OutputStream
 
 /**
- * Generates the complete 22-Section Bank Loan Project Report PDF.
+ * Generates the streamlined, bank-ready Compact 12-Section Project Report PDF (~8–10 pages).
+ *
+ * Consolidates redundant text narratives into executive tables while preserving 100% of required
+ * RBI / MSME banking schedules (Detailed P&L with Closing Stock & optional 2-Yr Historicals,
+ * CMA Forms I–VII, Cash Flow, Loan Amortization, PMEGP/CMEGP Subsidy Lock-In, Unit-Wise Sales
+ * Capacity, and Asset-Wise WDV Depreciation). Respects [ProjectInput.disabledPdfSections].
  */
 object PdfProjectReportExporter {
 
@@ -18,13 +29,23 @@ object PdfProjectReportExporter {
         sectionOverrides: Map<String, String>,
         checklist: List<ChecklistItem>,
         consultant: ConsultantProfile,
-        outputStream: OutputStream
-    ) {
-        val bizName = report.input.applicantBusinessName.ifBlank { "Proposed ${report.template.name} Enterprise" }
+        outputStream: OutputStream,
+        watermarkText: String? = null
+    ): Int {
+        val inp = report.input
+        val disabled = inp.disabledPdfSections
+        fun isEnabled(sec: CompactPdfSection): Boolean = sec.isEssential || sec.id !in disabled
+
+        val activeSections = CompactPdfSection.entries.filter(::isEnabled)
+        val sectionNumberMap = activeSections.mapIndexed { idx, sec -> sec to (idx + 1) }.toMap()
+        fun secNum(sec: CompactPdfSection): Int = sectionNumberMap[sec] ?: sec.number
+
+        val bizName = inp.applicantBusinessName.ifBlank { "Proposed ${report.template.name} Enterprise" }
         val writer = PdfReportWriter(
-            headerTitle = "Bank Loan Project Report & CMA",
+            headerTitle = "Premium Project Report • Full CMA & Financial Analytics",
             applicantName = bizName,
-            generatedDate = report.generatedDateLabel
+            generatedDate = report.generatedDateLabel,
+            watermarkText = watermarkText
         )
 
         fun sectionText(id: String): String {
@@ -32,268 +53,423 @@ object PdfProjectReportExporter {
             return sectionOverrides[id]?.takeIf { it.isNotBlank() } ?: defaultText
         }
 
-        val facilitySummary = when (report.input.loanType) {
-            LoanType.TERM_LOAN -> "Term Loan: ${FormatUtils.formatInr(report.meansOfFinance.proposedTermLoan)} @ ${FormatUtils.formatPercent(report.effectiveTermLoanRate, 2)} p.a. (${report.input.loanTenureYears} Yrs, ${report.input.moratoriumMonths}M Moratorium)"
-            LoanType.OD_CC -> "OD/CC Limit: ${FormatUtils.formatInr(report.meansOfFinance.proposedOdCcLimit)} @ ${FormatUtils.formatPercent(report.effectiveOdRate, 2)} p.a. (Assumed Utilization: ${FormatUtils.formatPercent(report.input.odUtilizationPct, 0)} = ${FormatUtils.formatInr(report.meansOfFinance.assumedOdCcUtilized)})"
-            LoanType.BOTH -> "Term Loan: ${FormatUtils.formatInr(report.meansOfFinance.proposedTermLoan)} @ ${FormatUtils.formatPercent(report.effectiveTermLoanRate, 2)}%  +  OD/CC Limit: ${FormatUtils.formatInr(report.meansOfFinance.proposedOdCcLimit)} @ ${FormatUtils.formatPercent(report.effectiveOdRate, 2)}% (${FormatUtils.formatPercent(report.input.odUtilizationPct, 0)} Utilized)"
+        val facilitySummary = when (inp.loanType) {
+            LoanType.TERM_LOAN -> "Term Loan: ${FormatUtils.formatInr(report.meansOfFinance.proposedTermLoan)} @ ${FormatUtils.formatPercent(report.effectiveTermLoanRate, 2)} p.a. (${inp.loanTenureYears} Yrs, ${inp.moratoriumMonths}M Moratorium)"
+            LoanType.OD_CC -> "OD/CC Limit: ${FormatUtils.formatInr(report.meansOfFinance.proposedOdCcLimit)} @ ${FormatUtils.formatPercent(report.effectiveOdRate, 2)} p.a. (${FormatUtils.formatPercent(inp.odUtilizationPct, 0)} Utilized = ${FormatUtils.formatInr(report.meansOfFinance.assumedOdCcUtilized)})"
+            LoanType.BOTH -> "TL: ${FormatUtils.formatInr(report.meansOfFinance.proposedTermLoan)} @ ${FormatUtils.formatPercent(report.effectiveTermLoanRate, 2)}%  +  OD/CC: ${FormatUtils.formatInr(report.meansOfFinance.proposedOdCcLimit)} @ ${FormatUtils.formatPercent(report.effectiveOdRate, 2)}%"
         }
 
-        val kpis = listOf(
-            "Total Project Cost" to FormatUtils.formatInr(report.projectCost.totalProjectCost),
-            "Total Bank Loan" to FormatUtils.formatInr(report.meansOfFinance.totalBankExposure),
-            "Promoter Margin" to "${FormatUtils.formatInr(report.meansOfFinance.promoterContribution)} (${FormatUtils.formatPercent(report.meansOfFinance.promoterContributionPct)})",
-            "Year 1 Est. Sales" to FormatUtils.formatInr(report.pnlYears.first().grossSales),
-            "Average DSCR" to (report.averageDscr?.let { FormatUtils.formatRatio(it) } ?: "N/A (OD/CC)"),
-            "Avg Current Ratio" to FormatUtils.formatRatio(report.averageCurrentRatio)
-        )
+        val subsidy = report.subsidyBreakdown
+        val kpis = buildList {
+            add("Total Project Cost" to FormatUtils.formatInr(report.projectCost.totalProjectCost))
+            add("Total Bank Loan" to FormatUtils.formatInr(report.meansOfFinance.totalBankExposure))
+            if (subsidy != null) {
+                add("${subsidy.scheme.displayName} Subsidy (${subsidy.subsidyPct.toInt()}%)" to FormatUtils.formatInr(subsidy.subsidyAmount))
+            } else {
+                add("Promoter Margin" to "${FormatUtils.formatInr(report.meansOfFinance.promoterContribution)} (${FormatUtils.formatPercent(report.meansOfFinance.promoterContributionPct)})")
+            }
+            add("Year 1 Est. Sales" to FormatUtils.formatInr(report.pnlYears.first().grossSales))
+            add("Average DSCR" to (report.averageDscr?.let { FormatUtils.formatRatio(it) } ?: "N/A (OD/CC)"))
+            add("Avg Current Ratio" to FormatUtils.formatRatio(report.averageCurrentRatio))
+        }
 
-        // Section 1: Cover Page
+        val submittedToText = listOf(inp.submittedToBank, inp.bankBranchName)
+            .filter { it.isNotBlank() }
+            .joinToString(" — ")
+
+        // 1. Cover Page
         writer.drawCoverPage(
-            documentBadge = "Bank Loan Project Report & CMA Data",
-            mainTitle = "Detailed Project Report",
+            documentBadge = "Premium Bank DPR • Full CMA Forms I–VII | Ratio & Balance Sheet Analysis",
+            mainTitle = inp.reportTitle.ifBlank { "Premium Project Report & CMA" },
             businessName = bizName,
             industryName = "${report.template.name} (${report.template.category})",
             facilitySummary = facilitySummary,
             kpis = kpis,
-            consultant = consultant
+            consultant = consultant,
+            submittedTo = submittedToText,
+            loanScheme = subsidy?.let { "${it.scheme.displayName} (${it.category.shortLabel})" } ?: inp.loanSchemeName,
+            location = inp.projectLocation.ifBlank { inp.businessAddress },
+            proprietorName = inp.proprietorName,
+            loanAmount = report.meansOfFinance.totalBankExposure
         )
 
-        // Start Main Report Pages
+        // Page 2: Compact Contents Index + Audit Summary + Executive Summary
         writer.startNewPage(false)
 
-        // Audit Validation Summary Callout
+        val projYears = report.projectionYears
+        val histTag = if (report.historicalYears.isNotEmpty()) "${report.historicalYears.size}Y Hist + " else ""
+        writer.drawTableOfContents(
+            title = "Report Index — ${activeSections.size}-Section Compact Bank DPR (${histTag}${projYears}Y Horizon)",
+            entries = activeSections.map { sec ->
+                "${secNum(sec)}. ${sec.title}" to sec.badge
+            }
+        )
+
         val auditSummary = report.validationFindings.joinToString("  |  ") { it.title }
         writer.drawCalloutBox(
-            title = if (report.hasErrors || report.warningCount > 0) "Financial Audit & Reconciliation Check (${report.warningCount} Warning / ${report.errorCount} Error)" else "Financial Audit Check: All Statements Reconciled",
+            title = if (report.hasErrors || report.warningCount > 0) {
+                "Financial Audit Check (${report.warningCount} Warning / ${report.errorCount} Error)"
+            } else {
+                "Financial Audit Check: All Statements Reconciled (₹0 Variance)"
+            },
             message = auditSummary,
             isWarning = report.hasErrors || report.warningCount > 0
         )
 
-        // Sections 2..7 (Narrative Profile)
-        listOf("applicant" to 2, "executive_summary" to 3, "industry_profile" to 4, "business_overview" to 5, "products_services" to 6, "market_potential" to 7)
-            .forEach { (id, num) ->
-                val title = report.defaultSections.firstOrNull { it.id == id }?.title ?: id
-                writer.drawSectionHeading(num, title)
-                writer.drawParagraph(sectionText(id))
+        writer.drawSectionHeading(secNum(CompactPdfSection.COVER_SUMMARY), "Executive Summary")
+        writer.drawParagraph(sectionText("executive_summary"))
+
+        // 2. Applicant KYC & Proposal Profile
+        if (isEnabled(CompactPdfSection.APPLICANT_PROFILE)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.APPLICANT_PROFILE), "Applicant KYC & Proposal Profile")
+            val applicantRows = buildList {
+                add(listOf("Enterprise & Promoter", "$bizName  •  ${inp.proprietorName.ifBlank { "Applicant Promoter" }} (${inp.constitution})"))
+                add(listOf("Business Stage & Activity", "${inp.businessStage.ifBlank { "New Enterprise" }}  •  ${report.template.name} (${report.template.category})"))
+                add(listOf("Submitted To & Scheme", "${submittedToText.ifBlank { "Proposed Lending Bank" }}  •  ${inp.loanSchemeName.ifBlank { "MSME General" }}"))
+                val terms = buildString {
+                    append("${inp.loanType.displayName} • ${inp.loanTenureYears} Yrs")
+                    if (inp.moratoriumMonths > 0) append(" (${inp.moratoriumMonths}M Mor.)")
+                    append(" • ROI ${FormatUtils.formatPercent(report.effectiveTermLoanRate, 2)}%")
+                    append(" • Margin ${FormatUtils.formatPercent(report.meansOfFinance.promoterContributionPct, 1)}")
+                }
+                add(listOf("Facility & Repayment Terms", terms))
+                if (subsidy != null) {
+                    add(listOf("Govt. Subsidy Benefit", "${subsidy.scheme.displayName} ${subsidy.subsidyPct.toInt()}% (${FormatUtils.formatInr(subsidy.subsidyAmount)}) • ${subsidy.lockInYears}Y TDR Lock-In"))
+                }
+                val locationStr = listOf(inp.businessAddress, inp.projectLocation).filter { it.isNotBlank() }.joinToString(", ")
+                add(listOf("Location & Contact", "${locationStr.ifBlank { "As per KYC" }}  |  ${listOf(inp.mobileNumber, inp.emailAddress).filter { it.isNotBlank() }.joinToString(" / ").ifBlank { "On Application" }}"))
+                val regStr = listOfNotNull(
+                    inp.panNumber.takeIf { it.isNotBlank() }?.let { "PAN: ${it.uppercase()}" },
+                    inp.gstNumber.takeIf { it.isNotBlank() }?.let { "GSTIN: ${it.uppercase()}" },
+                    inp.udyamNumber.takeIf { it.isNotBlank() }?.let { "Udyam: ${it.uppercase()}" }
+                ).joinToString("  |  ")
+                if (regStr.isNotBlank()) add(listOf("Statutory Registrations", regStr))
+                add(listOf("Planned Employment", "${report.template.employment.totalEmployees} Personnel (${report.template.employment.skilledCount} Skilled, ${report.template.employment.semiSkilledCount} Semi-Skilled, ${report.template.employment.unskilledCount} Unskilled)"))
             }
-
-        // Section 8: Project Cost
-        writer.drawSectionHeading(8, "Project Cost")
-        writer.drawParagraph(sectionText("project_cost"))
-        val pc = report.projectCost
-        val pcRows = listOf(
-            listOf("Machinery & Operational Equipment", FormatUtils.formatInr(pc.machineryAndEquipment)),
-            listOf("Furniture, Fixtures & Office Setup", FormatUtils.formatInr(pc.furnitureAndFixtures)),
-            listOf("Civil Works, Shed & Interiors", FormatUtils.formatInr(pc.civilWorksAndInteriors)),
-            listOf("Pre-operative & Preliminary Expenses", FormatUtils.formatInr(pc.preOperativeExpenses)),
-            listOf("Sub-Total Fixed Assets & Pre-op", FormatUtils.formatInr(pc.totalFixedAssets)),
-            listOf("Working Capital Requirement / Margin", FormatUtils.formatInr(if (report.input.loanType == LoanType.TERM_LOAN) pc.workingCapitalMargin else pc.estimatedTotalWorkingCapital)),
-            listOf("Total Project Cost Outlay", FormatUtils.formatInr(pc.totalProjectCost))
-        )
-        writer.drawTable(
-            headers = listOf("Project Cost Component", "Estimated Amount (₹)"),
-            rows = pcRows,
-            colWeights = listOf(0.68f, 0.32f),
-            rightAlignCols = setOf(1),
-            boldRows = setOf(4, 6)
-        )
-
-        // Section 9: Means of Finance
-        writer.drawSectionHeading(9, "Means of Finance")
-        writer.drawParagraph(sectionText("means_of_finance"))
-        val mf = report.meansOfFinance
-        val mfRows = mutableListOf(
-            listOf("Promoter's Capital / Margin", FormatUtils.formatInr(mf.promoterContribution), FormatUtils.formatPercent(mf.promoterContributionPct))
-        )
-        if (mf.proposedTermLoan > 0) {
-            mfRows.add(listOf("Proposed Term Loan (@ ${FormatUtils.formatPercent(report.effectiveTermLoanRate, 2)}%)", FormatUtils.formatInr(mf.proposedTermLoan), FormatUtils.formatPercent(mf.proposedTermLoanPct)))
+            writer.drawTable(
+                headers = listOf("Proposal Field", "Particulars"),
+                rows = applicantRows,
+                colWeights = listOf(0.32f, 0.68f),
+                boldRows = setOf(0)
+            )
+            sectionOverrides["applicant"]?.takeIf { it.isNotBlank() }?.let { writer.drawParagraph(it) }
         }
-        if (mf.proposedOdCcLimit > 0) {
-            val odPct = if (report.projectCost.totalProjectCost > 0) (mf.proposedOdCcLimit / report.projectCost.totalProjectCost) * 100.0 else 0.0
-            mfRows.add(listOf("Proposed OD/CC Sanctioned Limit (@ ${FormatUtils.formatPercent(report.effectiveOdRate, 2)}%)", FormatUtils.formatInr(mf.proposedOdCcLimit), FormatUtils.formatPercent(odPct)))
-            mfRows.add(listOf("  ↳ Assumed OD/CC Utilized (${FormatUtils.formatPercent(report.input.odUtilizationPct, 0)}% for interest)", FormatUtils.formatInr(mf.assumedOdCcUtilized), "—"))
-        }
-        mfRows.add(listOf("Total Means of Finance", FormatUtils.formatInr(mf.totalCapitalEmployed), "100.0%"))
-        writer.drawTable(
-            headers = listOf("Source of Funds", "Amount (₹)", "Share %"),
-            rows = mfRows,
-            colWeights = listOf(0.58f, 0.27f, 0.15f),
-            rightAlignCols = setOf(1, 2),
-            boldRows = setOf(mfRows.lastIndex)
-        )
 
-        // Section 10: Machinery and Equipment
-        writer.drawSectionHeading(10, "Machinery and Equipment")
-        writer.drawParagraph(sectionText("machinery"))
-        val machRows = report.machineryItems.mapIndexed { idx, item ->
-            listOf("${idx + 1}", item.name, item.quantity.toString(), FormatUtils.formatInr(item.unitCost), FormatUtils.formatInr(item.totalCost))
-        } + listOf(listOf("", "Total Machinery & Equipment", "", "", FormatUtils.formatInr(report.machineryItems.sumOf { it.totalCost })))
-        writer.drawTable(
-            headers = listOf("#", "Machinery / Equipment Item", "Qty", "Unit Cost", "Total (₹)"),
-            rows = machRows,
-            colWeights = listOf(0.06f, 0.48f, 0.08f, 0.18f, 0.20f),
-            rightAlignCols = setOf(2, 3, 4),
-            boldRows = setOf(machRows.lastIndex)
-        )
-
-        // Section 11: Working Capital Requirement
-        writer.drawSectionHeading(11, "Working Capital Requirement")
-        writer.drawParagraph(sectionText("working_capital"))
-        val yr1Bs = report.balanceSheetYears.first()
-        val yr1Mpbf = report.cma.cma5MpbfAssessment.first()
-        val wcRows = listOf(
-            listOf("Inventory (${report.input.inventoryDays.toInt()} days)", FormatUtils.formatInr(yr1Bs.inventory)),
-            listOf("Trade Receivables (${report.input.receivableDays.toInt()} days)", FormatUtils.formatInr(yr1Bs.receivables)),
-            listOf("Cash & Bank + Other Current Assets", FormatUtils.formatInr(yr1Bs.cashAndBankBalance + yr1Bs.otherCurrentAssets)),
-            listOf("Total Current Assets (Year 1)", FormatUtils.formatInr(yr1Bs.totalCurrentAssets)),
-            listOf("Less: Creditors & Other Current Liabilities", FormatUtils.formatInr(yr1Bs.otherCurrentLiabilitiesExclBank)),
-            listOf("Working Capital Gap (Year 1)", FormatUtils.formatInr(yr1Mpbf.workingCapitalGap)),
-            listOf("Eligible MPBF (${report.input.mpbfMethod.displayName})", FormatUtils.formatInr(yr1Mpbf.selectedMethodMpbf)),
-            listOf("Net Working Capital (Year 1)", FormatUtils.formatInr(yr1Mpbf.actualNetWorkingCapital))
-        )
-        writer.drawTable(
-            headers = listOf("Working Capital Parameter (Year 1 Est.)", "Amount (₹)"),
-            rows = wcRows,
-            colWeights = listOf(0.68f, 0.32f),
-            rightAlignCols = setOf(1),
-            boldRows = setOf(3, 5, 7)
-        )
-
-        // Section 12 & 13: Estimated Sales & Expenses
-        writer.drawSectionHeading(12, "Estimated Sales")
-        writer.drawParagraph(sectionText("estimated_sales"))
-        val yrHeaders = listOf("Particulars", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5")
-        val yrWeights = listOf(0.30f, 0.14f, 0.14f, 0.14f, 0.14f, 0.14f)
-        val salesRows = listOf(
-            listOf("Capacity Utilization %") + report.pnlYears.map { FormatUtils.formatPercent(it.capacityUtilizationPct, 0) },
-            listOf("Estimated Gross Sales (₹)") + report.pnlYears.map { FormatUtils.formatInr(it.grossSales, false) }
-        )
-        writer.drawTable(yrHeaders, salesRows, yrWeights, setOf(1, 2, 3, 4, 5), setOf(1))
-
-        writer.drawSectionHeading(13, "Estimated Expenses")
-        writer.drawParagraph(sectionText("estimated_expenses"))
-        val expRows = listOf(
-            listOf("Raw Material / Purchases") + report.pnlYears.map { FormatUtils.formatInr(it.rawMaterialCost, false) },
-            listOf("Staff Salaries & Wages") + report.pnlYears.map { FormatUtils.formatInr(it.staffSalaries, false) },
-            listOf("Power, Fuel & Utilities") + report.pnlYears.map { FormatUtils.formatInr(it.powerAndUtilities, false) },
-            listOf("Rent, Repairs & Admin") + report.pnlYears.map { FormatUtils.formatInr(it.rentAndAdmin, false) },
-            listOf("Selling & Misc Expenses") + report.pnlYears.map { FormatUtils.formatInr(it.sellingAndMisc, false) },
-            listOf("Total Operating Expenses") + report.pnlYears.map { FormatUtils.formatInr(it.totalOperatingExpenses, false) }
-        )
-        writer.drawTable(yrHeaders, expRows, yrWeights, setOf(1, 2, 3, 4, 5), setOf(5))
-
-        // Section 14: Projected Profit & Loss
-        writer.drawSectionHeading(14, "Projected Profit and Loss (Estimated, ₹)")
-        writer.drawParagraph(sectionText("projected_pnl"))
-        val pnlRows = listOf(
-            listOf("Gross Sales") + report.pnlYears.map { FormatUtils.formatInr(it.grossSales, false) },
-            listOf("Total Operating Expenses") + report.pnlYears.map { FormatUtils.formatInr(it.totalOperatingExpenses, false) },
-            listOf("Gross Profit") + report.pnlYears.map { FormatUtils.formatInr(it.grossProfit, false) },
-            listOf("EBITDA (PBDIT)") + report.pnlYears.map { FormatUtils.formatInr(it.ebitda, false) },
-            listOf("Less: Depreciation (WDV)") + report.pnlYears.map { FormatUtils.formatInr(it.depreciation, false) },
-            listOf("EBIT (Operating Profit)") + report.pnlYears.map { FormatUtils.formatInr(it.ebit, false) },
-            listOf("Less: Interest on Term Loan") + report.pnlYears.map { FormatUtils.formatInr(it.interestOnTermLoan, false) },
-            listOf("Less: Interest on OD/CC") + report.pnlYears.map { FormatUtils.formatInr(it.interestOnOdCc, false) },
-            listOf("Profit Before Tax (PBT)") + report.pnlYears.map { FormatUtils.formatInr(it.profitBeforeTax, false) },
-            listOf("Less: Income Tax") + report.pnlYears.map { FormatUtils.formatInr(it.incomeTax, false) },
-            listOf("Net Profit After Tax (PAT)") + report.pnlYears.map { FormatUtils.formatInr(it.profitAfterTax, false) },
-            listOf("Cash Accrual (PAT + Dep)") + report.pnlYears.map { FormatUtils.formatInr(it.cashAccrual, false) }
-        )
-        writer.drawTable(yrHeaders, pnlRows, yrWeights, setOf(1, 2, 3, 4, 5), setOf(3, 8, 10, 11))
-
-        // Section 15: Projected Balance Sheet
-        writer.drawSectionHeading(15, "Projected Balance Sheet (Estimated, ₹)")
-        writer.drawParagraph(sectionText("projected_bs"))
-        val bsRows = listOf(
-            listOf("Net Worth (Capital + Reserves)") + report.balanceSheetYears.map { FormatUtils.formatInr(it.netWorth, false) },
-            listOf("Term Liabilities (TL)") + report.balanceSheetYears.map { FormatUtils.formatInr(it.totalTermLiabilities, false) },
-            listOf("Short-Term Bank (OD/CC)") + report.balanceSheetYears.map { FormatUtils.formatInr(it.shortTermBankBorrowings, false) },
-            listOf("Sundry Creditors & Other CL") + report.balanceSheetYears.map { FormatUtils.formatInr(it.otherCurrentLiabilitiesExclBank, false) },
-            listOf("Total Liabilities & Equity") + report.balanceSheetYears.map { FormatUtils.formatInr(it.totalLiabilitiesAndEquity, false) },
-            listOf("Net Fixed Assets") + report.balanceSheetYears.map { FormatUtils.formatInr(it.netFixedAssets, false) },
-            listOf("Inventory") + report.balanceSheetYears.map { FormatUtils.formatInr(it.inventory, false) },
-            listOf("Trade Receivables") + report.balanceSheetYears.map { FormatUtils.formatInr(it.receivables, false) },
-            listOf("Cash & Bank Balance") + report.balanceSheetYears.map { FormatUtils.formatInr(it.cashAndBankBalance, false) },
-            listOf("Other Current Assets") + report.balanceSheetYears.map { FormatUtils.formatInr(it.otherCurrentAssets, false) },
-            listOf("Total Assets") + report.balanceSheetYears.map { FormatUtils.formatInr(it.totalAssets, false) }
-        )
-        writer.drawTable(yrHeaders, bsRows, yrWeights, setOf(1, 2, 3, 4, 5), setOf(4, 10))
-
-        // Section 16: Cash Flow Statement
-        writer.drawSectionHeading(16, "Cash Flow Statement (Estimated, ₹)")
-        writer.drawParagraph(sectionText("cash_flow"))
-        val cfRows = listOf(
-            listOf("Opening Cash Balance") + report.cashFlowYears.map { FormatUtils.formatInr(it.openingCash, false) },
-            listOf("Cash From Operations (CFO)") + report.cashFlowYears.map { FormatUtils.formatInr(it.cashFromOperations, false) },
-            listOf("Cash From Investing (CFI)") + report.cashFlowYears.map { FormatUtils.formatInr(it.cashFromInvesting, false) },
-            listOf("Cash From Financing (CFF)") + report.cashFlowYears.map { FormatUtils.formatInr(it.cashFromFinancing, false) },
-            listOf("Net Cash Flow") + report.cashFlowYears.map { FormatUtils.formatInr(it.netCashFlow, false) },
-            listOf("Closing Cash Balance") + report.cashFlowYears.map { FormatUtils.formatInr(it.closingCash, false) }
-        )
-        writer.drawTable(yrHeaders, cfRows, yrWeights, setOf(1, 2, 3, 4, 5), setOf(4, 5))
-
-        // Section 17: Loan Repayment Schedule
-        writer.drawSectionHeading(17, "Loan Repayment & Facility Schedule (₹)")
-        writer.drawParagraph(sectionText("loan_repayment"))
-        val loanRows = report.annualLoanSchedule.map { y ->
-            listOf(
-                "Year ${y.year}",
-                FormatUtils.formatInr(y.openingTermLoan, false),
-                FormatUtils.formatInr(y.totalTermLoanPrincipal, false),
-                FormatUtils.formatInr(y.totalTermLoanInterest, false),
-                FormatUtils.formatInr(y.totalClosingTermDebt, false),
-                FormatUtils.formatInr(y.totalOdInterest, false)
+        // 3. Project Background Details (2-Page Industry, Business, Owner, Location, Market, Profitability, Competence & Outlook)
+        if (isEnabled(CompactPdfSection.BUSINESS_MARKET)) {
+            writer.startNewPage(false)
+            writer.drawSectionHeading(
+                secNum(CompactPdfSection.BUSINESS_MARKET),
+                "Project Background Details & Market Appraisal"
+            )
+            sectionOverrides["business_overview"]?.takeIf { it.isNotBlank() }?.let {
+                writer.drawParagraph(it)
+            }
+            val projectDetails = ProjectDetailsBuilder.build(report)
+            writer.drawStructuredNarrativeBlocks(
+                projectDetails.pillars.map { it.title to it.summary }
             )
         }
-        writer.drawTable(
-            headers = listOf("Year", "Opening TL", "TL Principal", "TL Interest", "Closing TL", "OD Interest"),
-            rows = loanRows,
-            colWeights = listOf(0.14f, 0.18f, 0.17f, 0.17f, 0.18f, 0.16f),
-            rightAlignCols = setOf(1, 2, 3, 4, 5)
-        )
 
-        // Section 18: Financial Ratios
-        writer.drawSectionHeading(18, "Financial Ratios")
-        writer.drawParagraph(sectionText("financial_ratios"))
-        val ratioRows = listOf(
-            listOf("Current Ratio") + report.ratiosYears.map { FormatUtils.formatRatio(it.currentRatio) },
-            listOf("Debt-Equity Ratio") + report.ratiosYears.map { FormatUtils.formatRatio(it.debtEquityRatio) },
-            listOf("TOL / TNW") + report.ratiosYears.map { FormatUtils.formatRatio(it.tolToTnwRatio) },
-            listOf("DSCR") + report.ratiosYears.map { it.dscr?.let { d -> FormatUtils.formatRatio(d) } ?: "N/A" },
-            listOf("Interest Coverage (ICR)") + report.ratiosYears.map { it.interestCoverageRatio?.let { i -> FormatUtils.formatRatio(i) } ?: "N/A" },
-            listOf("Net Profit Margin %") + report.ratiosYears.map { FormatUtils.formatPercent(it.netProfitMarginPct) },
-            listOf("Break-Even % of Sales") + report.ratiosYears.map { FormatUtils.formatPercent(it.breakEvenPct) }
-        )
-        writer.drawTable(yrHeaders, ratioRows, yrWeights, setOf(1, 2, 3, 4, 5), setOf(0, 3))
+        // 4. Project Cost, Means of Finance & PMEGP/CMEGP Subsidy
+        if (isEnabled(CompactPdfSection.COST_MEANS_SUBSIDY)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.COST_MEANS_SUBSIDY), "Project Cost, Means of Finance & Subsidy")
+            val pc = report.projectCost
+            val pcRows = listOf(
+                listOf("Machinery & Operational Equipment", FormatUtils.formatInr(pc.machineryAndEquipment)),
+                listOf("Furniture, Fixtures & Office Setup", FormatUtils.formatInr(pc.furnitureAndFixtures)),
+                listOf("Civil Works, Shed & Interiors", FormatUtils.formatInr(pc.civilWorksAndInteriors)),
+                listOf("Pre-operative & Preliminary Expenses", FormatUtils.formatInr(pc.preOperativeExpenses)),
+                listOf("Sub-Total Fixed Assets & Pre-op", FormatUtils.formatInr(pc.totalFixedAssets)),
+                listOf("Working Capital Requirement / Margin", FormatUtils.formatInr(if (inp.loanType == LoanType.TERM_LOAN) pc.workingCapitalMargin else pc.estimatedTotalWorkingCapital)),
+                listOf("Total Project Cost Outlay", FormatUtils.formatInr(pc.totalProjectCost))
+            )
+            writer.drawTable(
+                headers = listOf("Project Cost Component", "Estimated Amount (₹)"),
+                rows = pcRows,
+                colWeights = listOf(0.68f, 0.32f),
+                rightAlignCols = setOf(1),
+                boldRows = setOf(4, 6)
+            )
 
-        // Section 19: CMA Analysis Summary (CMA 1, 4, 5, 6)
-        writer.drawSectionHeading(19, "CMA Analysis (CMA 1 – CMA 6 Summary)")
-        writer.drawParagraph(sectionText("cma_analysis"))
-        PdfCmaExporter.appendCmaTables(writer, report)
+            val mf = report.meansOfFinance
+            val mfRows = mutableListOf(
+                listOf("Promoter's Capital / Margin", FormatUtils.formatInr(mf.promoterContribution), FormatUtils.formatPercent(mf.promoterContributionPct))
+            )
+            if (mf.proposedTermLoan > 0) {
+                mfRows.add(listOf("Proposed Term Loan (@ ${FormatUtils.formatPercent(report.effectiveTermLoanRate, 2)}% p.a.)", FormatUtils.formatInr(mf.proposedTermLoan), FormatUtils.formatPercent(mf.proposedTermLoanPct)))
+            }
+            if (mf.proposedOdCcLimit > 0) {
+                val odPct = if (pc.totalProjectCost > 0) (mf.proposedOdCcLimit / pc.totalProjectCost) * 100.0 else 0.0
+                mfRows.add(listOf("Proposed OD/CC Limit (@ ${FormatUtils.formatPercent(report.effectiveOdRate, 2)}% p.a., ${FormatUtils.formatPercent(inp.odUtilizationPct, 0)} Util.)", FormatUtils.formatInr(mf.proposedOdCcLimit), FormatUtils.formatPercent(odPct)))
+            }
+            mfRows.add(listOf("Total Means of Finance", FormatUtils.formatInr(mf.totalCapitalEmployed), "100.0%"))
+            writer.drawTable(
+                headers = listOf("Means of Finance", "Amount (₹)", "Share %"),
+                rows = mfRows,
+                colWeights = listOf(0.58f, 0.27f, 0.15f),
+                rightAlignCols = setOf(1, 2),
+                boldRows = setOf(mfRows.lastIndex)
+            )
 
-        // Section 20 & 21: Business Viability & Conclusion
-        writer.drawSectionHeading(20, "Business Viability")
-        writer.drawParagraph(sectionText("business_viability"))
-
-        writer.drawSectionHeading(21, "Conclusion & Disclaimer")
-        writer.drawParagraph(sectionText("conclusion"))
-
-        // Section 22: Supporting Documents Checklist
-        writer.drawSectionHeading(22, "Supporting Documents Checklist")
-        writer.drawParagraph(sectionText("documents_checklist"))
-        val docRows = checklist.mapIndexed { idx, item ->
-            listOf("${idx + 1}", item.category, item.title, if (item.isChecked) "Attached" else "Pending")
+            if (subsidy != null) {
+                val subRows = listOf(
+                    listOf("Government Scheme & Category", "${subsidy.scheme.displayName} — ${subsidy.category.displayName}"),
+                    listOf("Eligible Margin Money Subsidy (${subsidy.subsidyPct.toInt()}%)", FormatUtils.formatInr(subsidy.subsidyAmount)),
+                    listOf("TDR Lock-In Period & Interest Saved", "${subsidy.lockInYears} Years • ${FormatUtils.formatInr(subsidy.interestSavedDuringLockIn)} Interest Saved"),
+                    listOf("Effective Net Bank Loan Post Adjustment", FormatUtils.formatInr(subsidy.effectiveNetLoanAfterAdjustment))
+                )
+                writer.drawTable(
+                    headers = listOf("${subsidy.scheme.displayName} Subsidy & Margin Lock-In Parameter", "Modeled Value"),
+                    rows = subRows,
+                    colWeights = listOf(0.54f, 0.46f),
+                    rightAlignCols = setOf(1),
+                    boldRows = setOf(1, 3)
+                )
+            }
         }
+
+        // 5. Machinery, Fixed Assets & Asset-Wise Depreciation Schedule
+        if (isEnabled(CompactPdfSection.ASSETS_MACHINERY)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.ASSETS_MACHINERY), "Fixed Assets, Machinery & WDV Depreciation")
+            if (report.fixedAssetSchedule.isNotEmpty()) {
+                val faRows = report.fixedAssetSchedule.map { row ->
+                    val yr1Dep = row.yearlyDepreciation.firstOrNull() ?: 0.0
+                    val totalDep = row.yearlyDepreciation.sum()
+                    val endWdv = row.yearlyClosingWdv.lastOrNull() ?: 0.0
+                    listOf(
+                        row.name,
+                        row.category,
+                        FormatUtils.formatInr(row.grossCost, false),
+                        FormatUtils.formatPercent(row.depreciationRatePct, 0),
+                        FormatUtils.formatInr(yr1Dep, false),
+                        FormatUtils.formatInr(totalDep, false),
+                        FormatUtils.formatInr(endWdv, false)
+                    )
+                } + listOf(
+                    listOf(
+                        "TOTAL FIXED ASSETS BLOCK",
+                        "—",
+                        FormatUtils.formatInr(report.fixedAssetSchedule.sumOf { it.grossCost }, false),
+                        "—",
+                        FormatUtils.formatInr(report.fixedAssetSchedule.sumOf { it.yearlyDepreciation.firstOrNull() ?: 0.0 }, false),
+                        FormatUtils.formatInr(report.fixedAssetSchedule.sumOf { it.yearlyDepreciation.sum() }, false),
+                        FormatUtils.formatInr(report.fixedAssetSchedule.sumOf { it.yearlyClosingWdv.lastOrNull() ?: 0.0 }, false)
+                    )
+                )
+                writer.drawTable(
+                    headers = listOf("Asset Head", "Category", "Cost (₹)", "WDV %", "Yr 1 Dep", "${projYears}Y Dep", "Yr $projYears WDV"),
+                    rows = faRows,
+                    colWeights = listOf(0.24f, 0.16f, 0.14f, 0.08f, 0.12f, 0.13f, 0.13f),
+                    rightAlignCols = setOf(2, 3, 4, 5, 6),
+                    boldRows = setOf(faRows.lastIndex)
+                )
+            }
+
+            if (report.machineryItems.isNotEmpty() && inp.customFixedAssets.isEmpty()) {
+                val machRows = report.machineryItems.mapIndexed { idx, item ->
+                    listOf("${idx + 1}", item.name, item.quantity.toString(), FormatUtils.formatInr(item.unitCost, false), FormatUtils.formatInr(item.totalCost, false))
+                } + listOf(listOf("", "Total Machinery & Equipment", "", "", FormatUtils.formatInr(report.machineryItems.sumOf { it.totalCost }, false)))
+                writer.drawTable(
+                    headers = listOf("#", "Machinery / Equipment Item", "Qty", "Unit Cost", "Total (₹)"),
+                    rows = machRows,
+                    colWeights = listOf(0.06f, 0.48f, 0.08f, 0.18f, 0.20f),
+                    rightAlignCols = setOf(2, 3, 4),
+                    boldRows = setOf(machRows.lastIndex)
+                )
+            }
+
+            if (inp.machineryQuotations.isNotEmpty()) {
+                val quoteRows = inp.machineryQuotations.mapIndexed { idx, q ->
+                    listOf("${idx + 1}", q.fileName, q.vendorName.ifBlank { "Supplier Quotation" }, q.quotedAmount?.let { FormatUtils.formatInr(it, false) } ?: "Attached")
+                }
+                writer.drawTable(
+                    headers = listOf("#", "Attached Quotation", "Supplier / Vendor", "Quoted (₹)"),
+                    rows = quoteRows,
+                    colWeights = listOf(0.06f, 0.40f, 0.32f, 0.22f),
+                    rightAlignCols = setOf(3)
+                )
+            }
+        }
+
+        // 6. Unit-Wise Sales Capacity, Cost & Working Capital Norms
+        val n = report.pnlYears.size.coerceAtLeast(1)
+        val yrPrefix = if (n > 6) "Yr " else "Year "
+        val yrHeaders = listOf("Particulars") + report.pnlYears.map { "$yrPrefix${it.year}" }
+        val firstColW = when {
+            n >= 9 -> 0.22f
+            n >= 7 -> 0.25f
+            else -> 0.30f
+        }
+        val yrColW = (1.0f - firstColW) / n
+        val yrWeights = listOf(firstColW) + List(n) { yrColW }
+        val yrRightCols = (1..n).toSet()
+
+        if (isEnabled(CompactPdfSection.SALES_WC_NORMS)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.SALES_WC_NORMS), "Sales Capacity, Cost Structure & Working Capital Norms")
+            if (inp.productPricingItems.isNotEmpty()) {
+                val prodRows = inp.productPricingItems.mapIndexed { idx, p ->
+                    listOf(
+                        "${idx + 1}",
+                        p.name,
+                        "${p.annualCapacityUnits.toLong()} ${p.unit}",
+                        FormatUtils.formatPercent(p.year1UtilizationPct, 0),
+                        FormatUtils.formatInr(p.sellingPricePerUnit, false),
+                        FormatUtils.formatInr(p.year1Revenue, false)
+                    )
+                } + listOf(
+                    listOf(
+                        "",
+                        "Total Year 1 Unit-Wise Projected Revenue",
+                        "",
+                        "",
+                        "",
+                        FormatUtils.formatInr(inp.productPricingItems.sumOf { it.year1Revenue }, false)
+                    )
+                )
+                writer.drawTable(
+                    headers = listOf("#", "Product / Service Line", "Annual Cap.", "Yr 1 Util.", "Price/Unit", "Yr 1 Sales (₹)"),
+                    rows = prodRows,
+                    colWeights = listOf(0.06f, 0.30f, 0.18f, 0.12f, 0.15f, 0.19f),
+                    rightAlignCols = setOf(2, 3, 4, 5),
+                    boldRows = setOf(prodRows.lastIndex)
+                )
+            }
+
+            val netCycleDays = (inp.inventoryDays + inp.receivableDays - inp.payableDays).toInt()
+            val normRows = listOf(
+                listOf("Sales Realization Growth", FormatUtils.formatPercent(inp.annualSalesPriceGrowthPct, 1), "Compounded annually over $n yrs"),
+                listOf("Raw Material / Direct Cost", FormatUtils.formatPercent(inp.rawMaterialPctOfSales, 1), "Staff ${FormatUtils.formatPercent(inp.staffSalaryPctOfSales, 1)} | Power ${FormatUtils.formatPercent(inp.powerUtilitiesPctOfSales, 1)}"),
+                listOf("SG&A (Rent, Admin & Selling)", FormatUtils.formatPercent(inp.rentAdminPctOfSales + inp.sellingMiscPctOfSales, 1), "Tax ${FormatUtils.formatPercent(inp.taxRatePct, 0)} | Drawings ${FormatUtils.formatPercent(inp.proprietorDrawingsPct, 0)}"),
+                listOf("Working Capital Holding Cycle", "$netCycleDays Days Net", "Inv ${inp.inventoryDays.toInt()}d (${DetailedCmaBuilder.stockHoldingNote(report.template)}) • Rec ${inp.receivableDays.toInt()}d • Pay ${inp.payableDays.toInt()}d"),
+                listOf("MPBF Appraisal Norm", inp.mpbfMethod.displayName, "Stock Margin ${inp.stockMarginPct.toInt()}% • Debtor Margin ${inp.debtorMarginPct.toInt()}%")
+            )
+            writer.drawTable(
+                headers = listOf("Modeling Assumption", "Norm / Rate", "Operational Basis"),
+                rows = normRows,
+                colWeights = listOf(0.32f, 0.22f, 0.46f),
+                rightAlignCols = setOf(1),
+                boldRows = setOf(3)
+            )
+        }
+
+        // 7. Detailed Profit & Loss Account (CMA Form II) & Break-Even Analysis (Essential)
+        val detailedPnl = DetailedPnLBuilder.build(report, compactYearLabels = true)
+        val bep = BreakEvenCalculator.calculate(report)
+        val bepHealthy = bep.safetyBand == BreakEvenSafetyBand.EXCELLENT ||
+            bep.safetyBand == BreakEvenSafetyBand.HEALTHY ||
+            bep.safetyBand == BreakEvenSafetyBand.MODERATE
+
+        writer.drawSectionHeading(secNum(CompactPdfSection.DETAILED_PNL_BEP), detailedPnl.title)
+        writer.drawMetricCardsRow(
+            metrics = listOf(
+                "${n}-Yr Proj. Sales" to FormatUtils.formatInrCompact(detailedPnl.summary.cumulativeSales),
+                "${n}-Yr Net Profit" to FormatUtils.formatInrCompact(detailedPnl.summary.cumulativePat),
+                "Avg EBITDA %" to FormatUtils.formatPercent(detailedPnl.summary.averageEbitdaMarginPct, 1),
+                "Avg Break-Even" to FormatUtils.formatPercent(bep.averageBreakEvenPct, 1)
+            ),
+            accentColor = PdfReportWriter.COLOR_NAVY
+        )
+        val pnlDataCols = detailedPnl.headers.size - 1
+        val pnlLabelWeight = if (pnlDataCols <= 6) 2.55f else 2.15f
+        val pnlWeights = listOf(pnlLabelWeight) + List(pnlDataCols) { 1f }
         writer.drawTable(
-            headers = listOf("#", "Category", "Document Description", "Status"),
-            rows = docRows,
-            colWeights = listOf(0.06f, 0.22f, 0.56f, 0.16f),
-            rightAlignCols = setOf(3)
+            headers = detailedPnl.headers,
+            rows = detailedPnl.toStringRows(),
+            colWeights = pnlWeights,
+            rightAlignCols = detailedPnl.rightAlignCols,
+            boldRows = detailedPnl.boldRowIndices(),
+            sectionHeaderRows = detailedPnl.sectionHeaderIndices()
+        )
+        writer.drawFinancialTrendChart(
+            title = "${n}-Year Projected Turnover vs. Net Profit (PAT)",
+            labels = report.pnlYears.map { "Yr ${it.year}" },
+            primarySeriesLabel = "Gross Sales",
+            primaryValues = report.pnlYears.map { it.grossSales },
+            secondarySeriesLabel = "Net Profit (PAT)",
+            secondaryValues = report.pnlYears.map { it.profitAfterTax },
+            formatCompact = { FormatUtils.formatInrCompact(it) }
         )
 
-        // Consultant Signature & Certification Block
-        writer.drawConsultantSignatureBlock(consultant)
+        val bepRows = listOf(
+            listOf("Projected Gross Sales") + bep.yearlyBreakdown.map { FormatUtils.formatInr(it.projectedSales, false) },
+            listOf("Contribution Margin (P/V ${FormatUtils.formatPercent(bep.averageContributionMarginPct, 0)})") + bep.yearlyBreakdown.map { FormatUtils.formatInr(it.contributionMargin, false) },
+            listOf("Fixed Costs (Incl. Dep & Int)") + bep.yearlyBreakdown.map { FormatUtils.formatInr(it.totalFixedCosts, false) },
+            listOf("Break-Even Sales (₹)") + bep.yearlyBreakdown.map { FormatUtils.formatInr(it.breakEvenSales, false) },
+            listOf("Break-Even % / Safety %") + bep.yearlyBreakdown.map { "${FormatUtils.formatPercent(it.breakEvenPctOfSales, 0)} / ${FormatUtils.formatPercent(it.marginOfSafetyPct, 0)}" }
+        )
+        writer.drawTable(yrHeaders, bepRows, yrWeights, yrRightCols, setOf(3, 4))
+        writer.drawCalloutBox(
+            title = "Break-Even Assessment: ${bep.headline}",
+            message = "${bep.interpretation} ${bep.bankerNote}",
+            isWarning = !bepHealthy
+        )
 
-        writer.writeTo(outputStream)
+        // 8. Analysis of Balance Sheet — CMA Form III (Essential)
+        val cfDscr = DscrCashFlowCalculator.calculate(report)
+        val cmaBundle = DetailedCmaBuilder.build(report, compactYearLabels = true, precomputedCfDscr = cfDscr)
+        val bsTitleSuffix = if (report.historicalYears.isNotEmpty()) {
+            "${report.historicalYears.size}Y Historical, Opening & Years 1–$n"
+        } else {
+            "Opening & Years 1–$n"
+        }
+        writer.drawSectionHeading(secNum(CompactPdfSection.BALANCE_SHEET), "Analysis of Balance Sheet — CMA Form III ($bsTitleSuffix, ₹)")
+        PdfCmaExporter.renderSingleCmaForm(writer, cmaBundle.form3BalanceSheetAnalysis, showHeading = false)
+
+        // 9. Cash Flow Statement & Loan Repayment Amortization Schedule
+        if (isEnabled(CompactPdfSection.CASHFLOW_LOAN)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.CASHFLOW_LOAN), "Cash Flow Statement & Loan Amortization Schedule (₹)")
+            val cfRows = listOf(
+                listOf("Opening Cash Balance") + report.cashFlowYears.map { FormatUtils.formatInr(it.openingCash, false) },
+                listOf("Cash From Operations (CFO)") + report.cashFlowYears.map { FormatUtils.formatInr(it.cashFromOperations, false) },
+                listOf("Cash From Investing (CFI)") + report.cashFlowYears.map { FormatUtils.formatInr(it.cashFromInvesting, false) },
+                listOf("Cash From Financing (CFF)") + report.cashFlowYears.map { FormatUtils.formatInr(it.cashFromFinancing, false) },
+                listOf("Net Cash Flow") + report.cashFlowYears.map { FormatUtils.formatInr(it.netCashFlow, false) },
+                listOf("Closing Cash Balance (Matches BS)") + report.cashFlowYears.map { FormatUtils.formatInr(it.closingCash, false) }
+            )
+            writer.drawTable(yrHeaders, cfRows, yrWeights, yrRightCols, setOf(4, 5))
+
+            val amortModel = PdfAmortizationSectionBuilder.buildModel(report)
+            writer.drawSectionHeading(null, amortModel.sectionTitle)
+            PdfAmortizationSectionBuilder.appendToPdf(
+                writer = writer,
+                report = report,
+                includeBreakdownChart = true,
+                precomputedModel = amortModel
+            )
+        }
+
+        // 10. Credit Ratios (CMA Form VII) & CF-DSCR Analytics
+        if (isEnabled(CompactPdfSection.RATIOS_DSCR)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.RATIOS_DSCR), "Financial Ratios (CMA Form VII) & CF-DSCR Analytics")
+            PdfCmaExporter.renderSingleCmaForm(writer, cmaBundle.form7FinancialIndicators, showHeading = false)
+            PdfCmaExporter.appendCmaDashboardAnalytics(
+                writer = writer,
+                report = report,
+                precomputedBep = bep,
+                precomputedDscr = cfDscr
+            )
+        }
+
+        // 11. CMA Banking Schedules (Forms I, IV, V MPBF & VI Funds Flow)
+        if (isEnabled(CompactPdfSection.CMA_SCHEDULES)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.CMA_SCHEDULES), "CMA Banking Schedules (Forms I, IV, V & VI)")
+            PdfCmaExporter.appendCmaTables(
+                writer = writer,
+                report = report,
+                includeFullOperatingAndBs = false,
+                includeForm7Ratios = false,
+                precomputedBundle = cmaBundle
+            )
+        }
+
+        // 12. Viability Verdict & Disclaimer
+        if (isEnabled(CompactPdfSection.VIABILITY_DISCLAIMER)) {
+            writer.drawSectionHeading(secNum(CompactPdfSection.VIABILITY_DISCLAIMER), "Viability Verdict & Appraisal Disclaimer")
+            writer.drawParagraph(sectionText("business_viability"))
+            writer.drawParagraph(sectionText("conclusion"))
+        }
+
+        return writer.writeTo(outputStream)
     }
 }

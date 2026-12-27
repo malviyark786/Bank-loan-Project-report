@@ -1,13 +1,13 @@
 <resources>
-    <string name="app_name">LoanReport Pro</string>
-    <string name="nav_input">Input</string>
-    <string name="nav_report">Report</string>
-    <string name="nav_cma">CMA</string>
-    <string name="nav_my_reports">My Reports</string>
-    <string name="nav_export">Export</string>
-    <string name="nav_admin">Admin</string>
-    <string name="generate_report_cta">Generate Project Report</string>
-    <string name="pay_and_download_cta">Pay &amp; Download Report</string>
-    <string name="preview_watermark_text">PREVIEW – PAYMENT REQUIRED</string>
-    <string name="disclaimer_projections">Disclaimer: All financial figures are estimated projections based on user inputs and industry assumptions. No historical statements are fabricated. This report does not guarantee bank loan sanction or government subsidy approval.</string>
+    <string name="app_name">Project Report Pro</string>
+    <string name="app_tagline">Bank Project Reports | CMA Data | Financial Projections</string>
+    <string name="emi_screen_title">Loan EMI Calculator</string>
+    <string name="emi_screen_subtitle">Interactive Loan Amount, Rate &amp; Tenure Planner</string>
+    <string name="emi_screen_back_cd">Back to Home</string>
+    <string name="emi_screen_sync_cd">Reset to active project loan terms</string>
+    <string name="emi_scenario_presets_title">Quick Loan Scenarios</string>
+    <string name="home_open_cma_cta">View CMA Data (CMA 1–6)</string>
+    <string name="home_hero_cma_pill">CMA</string>
+    <string name="customize_screen_title">Customized Report</string>
+    <string name="customize_screen_subtitle">Fine-tune industry, P&amp;L, machinery, ratios &amp; KYC</string>
 </resources>

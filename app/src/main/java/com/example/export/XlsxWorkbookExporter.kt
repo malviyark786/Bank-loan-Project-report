@@ -1,6 +1,15 @@
 package com.example.export
 
+import com.example.engine.AmortizationMode
+import com.example.engine.BreakEvenCalculator
+import com.example.engine.CmaFormTable
+import com.example.engine.CmaRowKind
+import com.example.engine.CmaTableRow
+import com.example.engine.DetailedCmaBuilder
+import com.example.engine.DetailedPnLBuilder
+import com.example.engine.DscrCashFlowCalculator
 import com.example.engine.FormatUtils
+import com.example.engine.LoanAmortizationGenerator
 import com.example.model.ConsultantProfile
 import com.example.model.ProjectReportOutput
 import java.io.OutputStream
@@ -11,8 +20,9 @@ import kotlin.math.round
 /**
  * Pure Kotlin Standards-Compliant OOXML (.xlsx) Financial Workbook Generator.
  *
- * Generates all 14 required banking sheets with navy header styles, currency/numeric cells,
- * bold total rows, and readable column widths—compatible with Excel, Google Sheets, and LibreOffice.
+ * Generates 16 banking sheets—including full-tenure Yearly & Month-by-Month Loan Amortization
+ * Schedules, Break-Even & Cash-Flow DSCR analytics, Projected P&L, Balance Sheet, Cash Flow,
+ * and Full-Form Detailed CMA Forms I–VII—with navy header styles, currency/numeric cells, bold totals, and column widths.
  */
 object XlsxWorkbookExporter {
 
@@ -42,7 +52,7 @@ object XlsxWorkbookExporter {
         consultant: ConsultantProfile,
         outputStream: OutputStream
     ) {
-        val sheets = buildAll14Sheets(report, consultant)
+        val sheets = buildAllSheets(report, consultant)
 
         ZipOutputStream(outputStream).use { zip ->
             writeEntry(zip, "[Content_Types].xml", buildContentTypes(sheets.size))
@@ -56,58 +66,98 @@ object XlsxWorkbookExporter {
         }
     }
 
-    private fun buildAll14Sheets(
+    private fun buildAllSheets(
         r: ProjectReportOutput,
         consultant: ConsultantProfile
     ): List<SheetData> {
         val biz = r.input.applicantBusinessName.ifBlank { "Proposed ${r.template.name} Enterprise" }
-        val yrHeaders = listOf("Particulars (Estimated ₹)", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5")
+        val n = r.pnlYears.size.coerceAtLeast(1)
+        val yrHeaders = listOf("Particulars (Estimated ₹)") + r.pnlYears.map { "Year ${it.year}" }
+        val yrColWidths = listOf(36.0) + List(n) { 16.0 }
+        val yrWideColWidths = listOf(40.0) + List(n) { 16.0 }
 
         // 1. Project Inputs
         val s1 = SheetData(
             name = "Project Inputs",
             colWidths = listOf(36.0, 34.0, 28.0),
-            rows = listOf(
-                titleRow("LOANREPORT PRO — PROJECT INPUTS & ASSUMPTIONS (ESTIMATED PROJECTIONS)"),
-                headerRow("Parameter", "Selected Value", "Notes / Basis"),
-                textRow("Applicant / Business Name", biz, r.input.constitution),
-                textRow("Proprietor / Promoter", r.input.proprietorName.ifBlank { "Applicant" }, r.input.mobileNumber),
-                textRow("Industry / Business Type", r.template.name, r.template.category),
-                textRow("Loan Type", r.input.loanType.displayName, "Generated ${r.generatedDateLabel}"),
-                numRow("Loan Amount Required (₹)", listOf(r.input.loanAmountRequired)),
-                textRow("Interest Rate Source", if (r.input.useDefaultInterestRate) "Default Industry Rate (Estimate)" else "Manual Override", "Editable modeling estimate"),
-                decimalRow("Effective Term Loan Interest Rate (%)", listOf(r.effectiveTermLoanRate)),
-                decimalRow("Effective OD/CC Interest Rate (%)", listOf(r.effectiveOdRate)),
-                numRow("Loan Tenure (Years)", listOf(r.input.loanTenureYears.toDouble())),
-                numRow("Moratorium Period (Months)", listOf(r.input.moratoriumMonths.toDouble())),
-                decimalRow("Promoter Contribution (%)", listOf(r.input.promoterContributionPct)),
-                decimalRow("OD/CC Assumed Utilization (%)", listOf(r.input.odUtilizationPct)),
-                textRow("MPBF Method", r.input.mpbfMethod.displayName, r.input.mpbfMethod.description),
-                decimalRow("Inventory / Receivable / Payable Days", listOf(r.input.inventoryDays, r.input.receivableDays, r.input.payableDays)),
-                textRow("Prepared By (Consultant)", consultant.consultantName.ifBlank { "LoanReport Pro" }, consultant.firmName),
-                textRow("Disclaimer", "Estimated Projections Only", "No historical statements fabricated; does not guarantee bank sanction.")
-            )
+            rows = buildList {
+                add(titleRow("PROJECT REPORT PRO — PROJECT INPUTS & ASSUMPTIONS (ESTIMATED PROJECTIONS)"))
+                add(headerRow("Parameter", "Selected Value", "Notes / Basis"))
+                add(textRow("Applicant / Business Name", biz, r.input.constitution))
+                add(textRow("Proprietor / Promoter", r.input.proprietorName.ifBlank { "Applicant" }, r.input.mobileNumber))
+                add(textRow("Industry / Business Type", r.template.name, r.template.category))
+                add(textRow("Loan Type", r.input.loanType.displayName, "Generated ${r.generatedDateLabel}"))
+                add(numRow("Loan Amount Required (₹)", listOf(r.input.loanAmountRequired)))
+                add(textRow("Interest Rate Source", if (r.input.useDefaultInterestRate) "Default Industry Rate (Estimate)" else "Manual Override", "Editable modeling estimate"))
+                add(decimalRow("Effective Term Loan Interest Rate (%)", listOf(r.effectiveTermLoanRate)))
+                add(decimalRow("Effective OD/CC Interest Rate (%)", listOf(r.effectiveOdRate)))
+                add(numRow("Loan Tenure (Years)", listOf(r.input.loanTenureYears.toDouble())))
+                add(numRow("Moratorium Period (Months)", listOf(r.input.moratoriumMonths.toDouble())))
+                add(decimalRow("Promoter Contribution (%)", listOf(r.input.promoterContributionPct)))
+                add(decimalRow("OD/CC Assumed Utilization (%)", listOf(r.input.odUtilizationPct)))
+                add(textRow("MPBF Method", r.input.mpbfMethod.displayName, r.input.mpbfMethod.description))
+                add(decimalRow("Inventory / Receivable / Payable Days", listOf(r.input.inventoryDays, r.input.receivableDays, r.input.payableDays)))
+                r.subsidyBreakdown?.let { sub ->
+                    add(textRow("Govt. Subsidy Scheme", "${sub.scheme.displayName} (${sub.category.shortLabel})", "${sub.lockInYears}Y TDR Lock-In"))
+                    add(numRow("Eligible Margin Money Subsidy (₹)", listOf(sub.subsidyAmount)))
+                    add(numRow("3-Yr Lock-In Interest Saved (₹)", listOf(sub.interestSavedDuringLockIn)))
+                }
+                add(textRow("Prepared By (Consultant)", consultant.consultantName.ifBlank { "Project Report Pro" }, consultant.firmName))
+                add(textRow("Disclaimer", "Estimated Projections Only", "Prepared for bank credit appraisal; does not guarantee sanction."))
+                if (r.input.productPricingItems.isNotEmpty()) {
+                    add(listOf())
+                    add(titleRow("UNIT-WISE SALES CAPACITY & PRODUCT PRICING SCHEDULE"))
+                    add(headerRow("Product / Service", "Annual Capacity & Yr 1 Util.", "Yr 1 Revenue (₹)"))
+                    r.input.productPricingItems.forEach { p ->
+                        add(
+                            listOf(
+                                CellValue.Text(p.name),
+                                CellValue.Text("${p.annualCapacityUnits.toLong()} ${p.unit} @ ${p.year1UtilizationPct.toInt()}% × ${FormatUtils.formatInr(p.sellingPricePerUnit, false)}"),
+                                CellValue.Number(round(p.year1Revenue), 3)
+                            )
+                        )
+                    }
+                    add(totalRow("Total Year 1 Unit-Wise Revenue", listOf(r.input.productPricingItems.sumOf { it.year1Revenue })))
+                }
+            }
         )
 
-        // 2. Project Cost
+        // 2. Project Cost & Asset-Wise WDV Depreciation Schedule
         val pc = r.projectCost
         val s2 = SheetData(
             name = "Project Cost",
-            colWidths = listOf(42.0, 20.0, 16.0),
-            rows = listOf(
-                titleRow("PROJECT COST BREAKDOWN — $biz"),
-                headerRow("Cost Head", "Amount (₹)", "Share %"),
-                costShareRow("Machinery & Operational Equipment", pc.machineryAndEquipment, pc.totalProjectCost),
-                costShareRow("Furniture, Fixtures & Office Setup", pc.furnitureAndFixtures, pc.totalProjectCost),
-                costShareRow("Civil Works, Shed & Interiors", pc.civilWorksAndInteriors, pc.totalProjectCost),
-                costShareRow("Pre-Operative & Preliminary Expenses", pc.preOperativeExpenses, pc.totalProjectCost),
-                totalRow("Sub-Total Fixed Assets", listOf(pc.totalFixedAssets)),
-                costShareRow("Working Capital Requirement / Margin", pc.totalProjectCost - pc.totalFixedAssets, pc.totalProjectCost),
-                totalRow("TOTAL PROJECT COST", listOf(pc.totalProjectCost)),
-                listOf(),
-                headerRow("Machinery Item", "Quantity", "Total Cost (₹)")
-            ) + r.machineryItems.map { m ->
-                listOf(CellValue.Text(m.name), CellValue.Number(m.quantity.toDouble(), 3), CellValue.Number(m.totalCost, 3))
+            colWidths = listOf(42.0, 20.0, 16.0, 16.0, 16.0),
+            rows = buildList {
+                add(titleRow("PROJECT COST BREAKDOWN — $biz"))
+                add(headerRow("Cost Head", "Amount (₹)", "Share %"))
+                add(costShareRow("Machinery & Operational Equipment", pc.machineryAndEquipment, pc.totalProjectCost))
+                add(costShareRow("Furniture, Fixtures & Office Setup", pc.furnitureAndFixtures, pc.totalProjectCost))
+                add(costShareRow("Civil Works, Shed & Interiors", pc.civilWorksAndInteriors, pc.totalProjectCost))
+                add(costShareRow("Pre-Operative & Preliminary Expenses", pc.preOperativeExpenses, pc.totalProjectCost))
+                add(totalRow("Sub-Total Fixed Assets", listOf(pc.totalFixedAssets)))
+                add(costShareRow("Working Capital Requirement / Margin", pc.totalProjectCost - pc.totalFixedAssets, pc.totalProjectCost))
+                add(totalRow("TOTAL PROJECT COST", listOf(pc.totalProjectCost)))
+                if (r.fixedAssetSchedule.isNotEmpty()) {
+                    add(listOf())
+                    add(titleRow("FIXED ASSETS & ASSET-WISE WDV DEPRECIATION SCHEDULE"))
+                    add(headerRow("Fixed Asset", "Gross Cost (₹)", "WDV Rate %", "Yr 1 Dep (₹)", "Closing WDV (₹)"))
+                    r.fixedAssetSchedule.forEach { fa ->
+                        add(
+                            listOf(
+                                CellValue.Text("${fa.name} (${fa.category})"),
+                                CellValue.Number(round(fa.grossCost), 3),
+                                CellValue.Number(fa.depreciationRatePct, 6),
+                                CellValue.Number(round(fa.yearlyDepreciation.firstOrNull() ?: 0.0), 3),
+                                CellValue.Number(round(fa.yearlyClosingWdv.lastOrNull() ?: 0.0), 3)
+                            )
+                        )
+                    }
+                }
+                add(listOf())
+                add(headerRow("Machinery Item", "Quantity", "Total Cost (₹)"))
+                r.machineryItems.forEach { m ->
+                    add(listOf(CellValue.Text(m.name), CellValue.Number(m.quantity.toDouble(), 3), CellValue.Number(m.totalCost, 3)))
+                }
             }
         )
 
@@ -115,57 +165,49 @@ object XlsxWorkbookExporter {
         val mf = r.meansOfFinance
         val s3 = SheetData(
             name = "Means of Finance",
-            colWidths = listOf(44.0, 22.0, 18.0),
-            rows = listOf(
-                titleRow("MEANS OF FINANCE — $biz"),
-                headerRow("Source of Finance", "Amount (₹)", "Rate / Note"),
-                listOf(CellValue.Text("Promoter's Contribution / Margin"), CellValue.Number(mf.promoterContribution), CellValue.Text(FormatUtils.formatPercent(mf.promoterContributionPct))),
-                listOf(CellValue.Text("Proposed Term Loan"), CellValue.Number(mf.proposedTermLoan), CellValue.Text("${FormatUtils.formatPercent(r.effectiveTermLoanRate, 2)} p.a.")),
-                listOf(CellValue.Text("Proposed OD/CC Sanctioned Limit"), CellValue.Number(mf.proposedOdCcLimit), CellValue.Text("${FormatUtils.formatPercent(r.effectiveOdRate, 2)} p.a.")),
-                listOf(CellValue.Text("Assumed OD/CC Utilized (for Interest)"), CellValue.Number(mf.assumedOdCcUtilized), CellValue.Text("${FormatUtils.formatPercent(r.input.odUtilizationPct, 0)} utilization")),
-                totalRow("Total Capital & Credit Facilities", listOf(mf.totalCapitalEmployed)),
-                totalRow("Total Bank Exposure (TL + OD Limit)", listOf(mf.totalBankExposure))
-            )
+            colWidths = listOf(44.0, 22.0, 24.0),
+            rows = buildList {
+                add(titleRow("MEANS OF FINANCE — $biz"))
+                add(headerRow("Source of Finance", "Amount (₹)", "Rate / Note"))
+                add(listOf(CellValue.Text("Promoter's Contribution / Margin"), CellValue.Number(mf.promoterContribution), CellValue.Text(FormatUtils.formatPercent(mf.promoterContributionPct))))
+                add(listOf(CellValue.Text("Proposed Term Loan"), CellValue.Number(mf.proposedTermLoan), CellValue.Text("${FormatUtils.formatPercent(r.effectiveTermLoanRate, 2)} p.a.")))
+                add(listOf(CellValue.Text("Proposed OD/CC Sanctioned Limit"), CellValue.Number(mf.proposedOdCcLimit), CellValue.Text("${FormatUtils.formatPercent(r.effectiveOdRate, 2)} p.a.")))
+                add(listOf(CellValue.Text("Assumed OD/CC Utilized (for Interest)"), CellValue.Number(mf.assumedOdCcUtilized), CellValue.Text("${FormatUtils.formatPercent(r.input.odUtilizationPct, 0)} utilization")))
+                add(totalRow("Total Capital & Credit Facilities", listOf(mf.totalCapitalEmployed)))
+                add(totalRow("Total Bank Exposure (TL + OD Limit)", listOf(mf.totalBankExposure)))
+                r.subsidyBreakdown?.let { sub ->
+                    add(listOf())
+                    add(titleRow("${sub.scheme.displayName} SUBSIDY & ${sub.lockInYears}-YEAR TDR LOCK-IN"))
+                    add(listOf(CellValue.Text("Eligible Margin Money Subsidy (${sub.subsidyPct.toInt()}%)"), CellValue.Number(sub.subsidyAmount), CellValue.Text(sub.category.shortLabel)))
+                    add(listOf(CellValue.Text("Interest Saved During ${sub.lockInYears}Y Lock-In"), CellValue.Number(sub.interestSavedDuringLockIn), CellValue.Text("Zero interest on subsidy TDR")))
+                    add(totalRow("Effective Net Term Loan After Subsidy Adjustment", listOf(sub.effectiveNetLoanAfterAdjustment)))
+                }
+            }
         )
 
-        // 4. Projected P&L
+        // 4. Detailed Projected P&L (Trading, Direct, SG&A, Finance, Tax, Appropriation & Common-Size %)
+        val detailedPnl = DetailedPnLBuilder.build(r)
         val s4 = SheetData(
             name = "Projected P&L",
-            colWidths = listOf(36.0, 16.0, 16.0, 16.0, 16.0, 16.0),
+            colWidths = listOf(44.0) + List(detailedPnl.headers.size - 1) { 16.0 },
             rows = listOf(
-                titleRow("PROJECTED PROFIT & LOSS STATEMENT (ESTIMATED) — $biz"),
-                headerRow(*yrHeaders.toTypedArray()),
-                decimalRow("Capacity Utilization (%)", r.pnlYears.map { it.capacityUtilizationPct }),
-                totalRow("Gross Sales", r.pnlYears.map { it.grossSales }),
-                numRow("Raw Material / Purchases", r.pnlYears.map { it.rawMaterialCost }),
-                numRow("Staff Salaries & Wages", r.pnlYears.map { it.staffSalaries }),
-                numRow("Power, Fuel & Utilities", r.pnlYears.map { it.powerAndUtilities }),
-                numRow("Rent, Repairs & Admin", r.pnlYears.map { it.rentAndAdmin }),
-                numRow("Selling & Misc Expenses", r.pnlYears.map { it.sellingAndMisc }),
-                totalRow("Total Operating Expenses", r.pnlYears.map { it.totalOperatingExpenses }),
-                totalRow("Gross Profit", r.pnlYears.map { it.grossProfit }),
-                totalRow("EBITDA (PBDIT)", r.pnlYears.map { it.ebitda }),
-                numRow("Less: Depreciation (WDV)", r.pnlYears.map { it.depreciation }),
-                numRow("EBIT (Operating Profit)", r.pnlYears.map { it.ebit }),
-                numRow("Less: Interest on Term Loan", r.pnlYears.map { it.interestOnTermLoan }),
-                numRow("Less: Interest on OD/CC", r.pnlYears.map { it.interestOnOdCc }),
-                totalRow("Profit Before Tax (PBT)", r.pnlYears.map { it.profitBeforeTax }),
-                numRow("Less: Income Tax", r.pnlYears.map { it.incomeTax }),
-                totalRow("Net Profit After Tax (PAT)", r.pnlYears.map { it.profitAfterTax }),
-                numRow("Less: Proprietor Drawings", r.pnlYears.map { it.proprietorDrawings }),
-                totalRow("Retained Profit Transferred to BS", r.pnlYears.map { it.retainedProfit }),
-                totalRow("Cash Accrual (PAT + Depreciation)", r.pnlYears.map { it.cashAccrual })
-            )
+                titleRow("${detailedPnl.title.uppercase()} — $biz"),
+                textRow(detailedPnl.subtitle),
+                headerRow(*detailedPnl.headers.toTypedArray())
+            ) + convertStructuredRows(detailedPnl.rows)
         )
 
-        // 5. Projected Balance Sheet
-        val bsAll = listOf(r.openingBalanceSheet) + r.balanceSheetYears
-        val bsHeaders = listOf("Balance Sheet (Estimated ₹)", "Opening", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5")
+        // 5. Projected Balance Sheet (includes Historical Actual/Provisional if enabled)
+        val bsAll = r.historicalYears.map { it.balanceSheet } + listOf(r.openingBalanceSheet) + r.balanceSheetYears
+        val bsHeaders = listOf("Balance Sheet (Estimated ₹)") +
+            r.historicalYears.map { it.label } +
+            listOf("Opening") +
+            r.balanceSheetYears.map { "Year ${it.year}" }
         val s5 = SheetData(
             name = "Projected Balance Sheet",
-            colWidths = listOf(36.0, 15.0, 15.0, 15.0, 15.0, 15.0, 15.0),
+            colWidths = listOf(36.0) + List(bsAll.size) { 15.0 },
             rows = listOf(
-                titleRow("PROJECTED BALANCE SHEET (OPENING & YEARS 1–5) — $biz"),
+                titleRow("BALANCE SHEET (${if (r.historicalYears.isNotEmpty()) "${r.historicalYears.size}Y HIST + " else ""}OPENING & YEARS 1–$n) — $biz"),
                 headerRow(*bsHeaders.toTypedArray()),
                 numRow("Net Worth (Capital + Reserves)", bsAll.map { it.netWorth }),
                 numRow("Proposed Term Loan", bsAll.map { it.proposedTermLoanBalance }),
@@ -180,7 +222,7 @@ object XlsxWorkbookExporter {
                 numRow("Gross Fixed Assets", bsAll.map { it.grossFixedAssets }),
                 numRow("Less: Accumulated Depreciation", bsAll.map { it.accumulatedDepreciation }),
                 totalRow("Net Fixed Assets", bsAll.map { it.netFixedAssets }),
-                numRow("Inventory", bsAll.map { it.inventory }),
+                numRow(DetailedCmaBuilder.closingStockLabel(r.template), bsAll.map { it.inventory }),
                 numRow("Trade Receivables", bsAll.map { it.receivables }),
                 numRow("Cash & Bank Balance", bsAll.map { it.cashAndBankBalance }),
                 numRow("Other Current Assets", bsAll.map { it.otherCurrentAssets }),
@@ -193,7 +235,7 @@ object XlsxWorkbookExporter {
         // 6. Cash Flow
         val s6 = SheetData(
             name = "Cash Flow",
-            colWidths = listOf(36.0, 16.0, 16.0, 16.0, 16.0, 16.0),
+            colWidths = yrColWidths,
             rows = listOf(
                 titleRow("PROJECTED CASH FLOW STATEMENT (INDIRECT METHOD) — $biz"),
                 headerRow(*yrHeaders.toTypedArray()),
@@ -217,194 +259,281 @@ object XlsxWorkbookExporter {
             )
         )
 
-        // 7. Loan Repayment
+        // 7. Loan Repayment & Full-Tenure Yearly Amortization Schedule
+        val amort = LoanAmortizationGenerator.generate(r, AmortizationMode.PROJECT_SCHEDULE)
+        val emiAmort = LoanAmortizationGenerator.generate(r, AmortizationMode.FIXED_EMI)
         val s7 = SheetData(
             name = "Loan Repayment",
-            colWidths = listOf(14.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0),
-            rows = listOf(
-                titleRow("ANNUAL LOAN REPAYMENT & OD/CC INTEREST SCHEDULE — $biz"),
-                headerRow("Year", "Opening TL", "TL Principal", "TL Interest", "Closing TL", "OD Limit", "OD Utilized", "OD Interest")
-            ) + r.annualLoanSchedule.map { y ->
-                listOf(
-                    CellValue.Text("Year ${y.year}"),
-                    CellValue.Number(y.openingTermLoan),
-                    CellValue.Number(y.totalTermLoanPrincipal),
-                    CellValue.Number(y.totalTermLoanInterest),
-                    CellValue.Number(y.totalClosingTermDebt),
-                    CellValue.Number(y.odSanctionedLimit + y.existingOdLimit),
-                    CellValue.Number(y.totalShortTermBankBorrowing),
-                    CellValue.Number(y.totalOdInterest)
+            colWidths = listOf(14.0, 18.0, 18.0, 18.0, 18.0, 18.0, 18.0, 14.0, 14.0, 14.0),
+            rows = buildList {
+                add(titleRow("FULL-TENURE YEARLY LOAN AMORTIZATION SCHEDULE — $biz"))
+                add(
+                    textRow(
+                        "Term Loan Principal: ${FormatUtils.formatInr(amort.principalAmount, false)}",
+                        "Rate: ${FormatUtils.formatPercent(amort.annualInterestRatePct, 2)} p.a.",
+                        "Tenure: ${amort.tenureYears} Yrs (${amort.tenureMonths} Mos)",
+                        "Moratorium: ${amort.moratoriumMonths} Mos",
+                        "Fixed EMI Ref.: ${FormatUtils.formatInr(emiAmort.firstRepaymentInstallment, false)}/mo"
+                    )
                 )
-            } + listOf(
-                listOf(
-                    CellValue.Text("5-Yr Total", 4),
-                    CellValue.Text("—", 4),
-                    CellValue.Number(r.annualLoanSchedule.sumOf { it.totalTermLoanPrincipal }, 5),
-                    CellValue.Number(r.totalTermLoanInterest5Yr, 5),
-                    CellValue.Number(r.annualLoanSchedule.last().totalClosingTermDebt, 5),
-                    CellValue.Text("—", 4),
-                    CellValue.Text("—", 4),
-                    CellValue.Number(r.totalOdInterest5Yr, 5)
+                add(
+                    headerRow(
+                        "Year",
+                        "Opening Bal. (₹)",
+                        "Principal Paid (₹)",
+                        "TL Interest (₹)",
+                        "OD/CC Int. (₹)",
+                        "Total Outflow (₹)",
+                        "Closing Bal. (₹)",
+                        "Principal %",
+                        "Interest %",
+                        "Paid Off %"
+                    )
                 )
-            )
-        )
-
-        // 8. CMA 1
-        val s8 = SheetData(
-            name = "CMA 1",
-            colWidths = listOf(34.0, 22.0, 16.0, 16.0, 16.0, 12.0, 34.0),
-            rows = listOf(
-                titleRow("CMA 1: PARTICULARS OF EXISTING & PROPOSED BANK FACILITIES"),
-                headerRow("Facility Name", "Bank / Institution", "Existing (₹)", "Proposed (₹)", "Total Limit (₹)", "Rate (%)", "Repayment / Utilization Terms")
-            ) + r.cma.cma1Facilities.map { row ->
-                listOf(
-                    CellValue.Text(row.facilityName),
-                    CellValue.Text(row.institution),
-                    CellValue.Number(row.existingLimit),
-                    CellValue.Number(row.proposedLimit),
-                    CellValue.Number(row.totalLimit),
-                    CellValue.Number(row.interestRatePct, 6),
-                    CellValue.Text(row.repaymentTerms)
+                amort.yearlyRows.forEach { y ->
+                    val label = if (y.moratoriumMonthsInYear > 0) "Year ${y.year} (Mor.)" else "Year ${y.year}"
+                    add(
+                        listOf(
+                            CellValue.Text(label),
+                            CellValue.Number(round(y.openingBalance)),
+                            CellValue.Number(round(y.principalPaid)),
+                            CellValue.Number(round(y.interestPaid)),
+                            CellValue.Number(round(y.odCcInterest)),
+                            CellValue.Number(round(y.totalDebtOutflow)),
+                            CellValue.Number(round(y.closingBalance)),
+                            CellValue.Number(y.principalSharePct, 6),
+                            CellValue.Number(y.interestSharePct, 6),
+                            CellValue.Number(y.payoffProgressPct, 6)
+                        )
+                    )
+                }
+                add(
+                    listOf(
+                        CellValue.Text("GRAND TOTAL", 4),
+                        CellValue.Text("—", 4),
+                        CellValue.Number(round(amort.totalPrincipalPaid), 5),
+                        CellValue.Number(round(amort.totalTermLoanInterest), 5),
+                        CellValue.Number(round(amort.totalOdInterest), 5),
+                        CellValue.Number(round(amort.totalAmountPayable), 5),
+                        CellValue.Number(round(amort.yearlyRows.lastOrNull()?.closingBalance ?: 0.0), 5),
+                        CellValue.Number(amort.principalPctOfTotal, 6),
+                        CellValue.Number(amort.interestPctOfTotal, 6),
+                        CellValue.Number(if (amort.hasTermLoan) 100.0 else 0.0, 6)
+                    )
+                )
+                add(listOf())
+                add(titleRow("${n}-YEAR PROJECTION FACILITY SUMMARY (LINKED TO P&L & CMA)"))
+                add(headerRow("Year", "Opening TL", "TL Principal", "TL Interest", "Closing TL", "OD Limit", "OD Utilized", "OD Interest"))
+                r.annualLoanSchedule.forEach { y ->
+                    add(
+                        listOf(
+                            CellValue.Text("Year ${y.year}"),
+                            CellValue.Number(round(y.openingTermLoan)),
+                            CellValue.Number(round(y.totalTermLoanPrincipal)),
+                            CellValue.Number(round(y.totalTermLoanInterest)),
+                            CellValue.Number(round(y.totalClosingTermDebt)),
+                            CellValue.Number(round(y.odSanctionedLimit + y.existingOdLimit)),
+                            CellValue.Number(round(y.totalShortTermBankBorrowing)),
+                            CellValue.Number(round(y.totalOdInterest))
+                        )
+                    )
+                }
+                add(
+                    listOf(
+                        CellValue.Text("${n}-Yr Total", 4),
+                        CellValue.Text("—", 4),
+                        CellValue.Number(round(r.annualLoanSchedule.sumOf { it.totalTermLoanPrincipal }), 5),
+                        CellValue.Number(round(r.totalTermLoanInterest5Yr), 5),
+                        CellValue.Number(round(r.annualLoanSchedule.last().totalClosingTermDebt), 5),
+                        CellValue.Text("—", 4),
+                        CellValue.Text("—", 4),
+                        CellValue.Number(round(r.totalOdInterest5Yr), 5)
+                    )
                 )
             }
         )
 
-        // 9. CMA 2
-        val s9 = SheetData(
-            name = "CMA 2",
-            colWidths = listOf(36.0, 16.0, 16.0, 16.0, 16.0, 16.0),
+        // 8–14. Full-Form Detailed CMA Format (Forms I – VII)
+        val cmaBundle = DetailedCmaBuilder.build(r)
+        val s8 = cmaFormSheet(
+            sheetName = "CMA Form I",
+            table = cmaBundle.form1BankingArrangement,
+            colWidths = listOf(34.0, 22.0, 16.0, 16.0, 16.0, 12.0, 38.0),
+            businessName = biz
+        )
+        val s9 = cmaFormSheet(
+            sheetName = "CMA Form II",
+            table = cmaBundle.form2OperatingStatement,
+            colWidths = yrWideColWidths,
+            businessName = biz
+        )
+        val s10 = cmaFormSheet(
+            sheetName = "CMA Form III",
+            table = cmaBundle.form3BalanceSheetAnalysis,
+            colWidths = listOf(40.0) + List(bsAll.size) { 15.0 },
+            businessName = biz
+        )
+        val s11 = cmaFormSheet(
+            sheetName = "CMA Form IV",
+            table = cmaBundle.form4CurrentAssetsLiabilities,
+            colWidths = yrWideColWidths,
+            businessName = biz
+        )
+        val s12 = cmaFormSheet(
+            sheetName = "CMA Form V (MPBF)",
+            table = cmaBundle.form5MpbfAssessment,
+            colWidths = yrWideColWidths,
+            businessName = biz
+        )
+        val s13 = cmaFormSheet(
+            sheetName = "CMA Form VI",
+            table = cmaBundle.form6FundFlowStatement,
+            colWidths = yrWideColWidths,
+            businessName = biz
+        )
+        val s14 = cmaFormSheet(
+            sheetName = "CMA Form VII Ratios",
+            table = cmaBundle.form7FinancialIndicators,
+            colWidths = yrWideColWidths,
+            businessName = biz
+        )
+
+        // 15. Month-by-Month Loan Amortization Schedule (Full Tenure)
+        val s15 = SheetData(
+            name = "Amortization Monthly",
+            colWidths = listOf(10.0, 10.0, 15.0, 18.0, 17.0, 17.0, 18.0, 18.0, 18.0, 18.0),
+            rows = buildList {
+                add(titleRow("MONTH-BY-MONTH LOAN AMORTIZATION SCHEDULE (${amort.tenureMonths} MONTHS) — $biz"))
+                add(
+                    headerRow(
+                        "Month",
+                        "Year",
+                        "Phase",
+                        "Opening Bal. (₹)",
+                        "Principal (₹)",
+                        "Interest (₹)",
+                        "Installment (₹)",
+                        "Closing Bal. (₹)",
+                        "Cum. Principal (₹)",
+                        "Cum. Interest (₹)"
+                    )
+                )
+                if (amort.monthlyRows.isNotEmpty()) {
+                    amort.monthlyRows.forEach { m ->
+                        add(
+                            listOf(
+                                CellValue.Number(m.monthNumber.toDouble(), 3),
+                                CellValue.Number(m.yearNumber.toDouble(), 3),
+                                CellValue.Text(if (m.isMoratorium) "Moratorium" else "Repayment"),
+                                CellValue.Number(round(m.openingBalance)),
+                                CellValue.Number(round(m.principalPaid)),
+                                CellValue.Number(round(m.interestPaid)),
+                                CellValue.Number(round(m.totalInstallment)),
+                                CellValue.Number(round(m.closingBalance)),
+                                CellValue.Number(round(m.cumulativePrincipal)),
+                                CellValue.Number(round(m.cumulativeInterest))
+                            )
+                        )
+                    }
+                    add(
+                        listOf(
+                            CellValue.Text("TOTAL", 4),
+                            CellValue.Text("${amort.tenureYears} Yrs", 4),
+                            CellValue.Text("${amort.repaymentMonths}m Repay", 4),
+                            CellValue.Text("—", 4),
+                            CellValue.Number(round(amort.totalPrincipalPaid), 5),
+                            CellValue.Number(round(amort.totalTermLoanInterest), 5),
+                            CellValue.Number(round(amort.totalPrincipalPaid + amort.totalTermLoanInterest), 5),
+                            CellValue.Number(round(amort.monthlyRows.last().closingBalance), 5),
+                            CellValue.Number(round(amort.totalPrincipalPaid), 5),
+                            CellValue.Number(round(amort.totalTermLoanInterest), 5)
+                        )
+                    )
+                } else {
+                    add(textRow("No Term Loan selected (OD/CC revolving facility only). See Loan Repayment tab for annual OD/CC interest."))
+                }
+            }
+        )
+
+        // 16. Break-Even Point & Cash-Flow DSCR Analytics
+        val bep = BreakEvenCalculator.calculate(r)
+        val dscr = DscrCashFlowCalculator.calculate(r)
+        val s16 = SheetData(
+            name = "Break-Even & DSCR",
+            colWidths = listOf(38.0) + List(n) { 16.0 },
             rows = listOf(
-                titleRow("CMA 2: OPERATING STATEMENT (ESTIMATED)"),
+                titleRow("BREAK-EVEN POINT (CVP ANALYSIS) & CASH-FLOW DSCR — $biz"),
                 headerRow(*yrHeaders.toTypedArray()),
-                totalRow("Gross Sales", r.cma.cma2OperatingStatement.map { it.grossSales }),
-                numRow("Raw Material / Purchases", r.cma.cma2OperatingStatement.map { it.rawMaterialCost }),
-                numRow("Direct Staff & Wages", r.cma.cma2OperatingStatement.map { it.staffSalaries }),
-                numRow("Power & Utilities", r.cma.cma2OperatingStatement.map { it.powerAndUtilities }),
-                totalRow("Gross Profit", r.cma.cma2OperatingStatement.map { it.grossProfit }),
-                numRow("Admin, Rent & Selling Expenses", r.cma.cma2OperatingStatement.map { it.rentAndAdmin + it.sellingAndMisc }),
-                totalRow("EBITDA (PBDIT)", r.cma.cma2OperatingStatement.map { it.ebitda }),
-                numRow("Depreciation", r.cma.cma2OperatingStatement.map { it.depreciation }),
-                numRow("Interest on Term Loan", r.cma.cma2OperatingStatement.map { it.interestOnTermLoan }),
-                numRow("Interest on OD/CC", r.cma.cma2OperatingStatement.map { it.interestOnOdCc }),
-                totalRow("Profit Before Tax", r.cma.cma2OperatingStatement.map { it.profitBeforeTax }),
-                numRow("Provision for Tax", r.cma.cma2OperatingStatement.map { it.incomeTax }),
-                totalRow("Net Profit (PAT)", r.cma.cma2OperatingStatement.map { it.profitAfterTax })
-            )
-        )
-
-        // 10. CMA 3
-        val s10 = SheetData(
-            name = "CMA 3",
-            colWidths = listOf(36.0, 16.0, 16.0, 16.0, 16.0, 16.0),
-            rows = listOf(
-                titleRow("CMA 3: ANALYSIS OF BALANCE SHEET"),
+                numRow("Projected Revenue / Gross Sales", bep.yearlyBreakdown.map { it.projectedSales }),
+                numRow("Variable Costs (RM + Power + Selling)", bep.yearlyBreakdown.map { it.variableCosts }),
+                totalRow("Contribution Margin", bep.yearlyBreakdown.map { it.contributionMargin }),
+                decimalRow("P/V Ratio (Contribution Margin %)", bep.yearlyBreakdown.map { it.contributionMarginPct }),
+                numRow("Fixed Operating & Interest Costs", bep.yearlyBreakdown.map { it.totalFixedCosts }),
+                totalRow("Break-Even Sales (₹)", bep.yearlyBreakdown.map { it.breakEvenSales }),
+                decimalRow("Break-Even Point (% of Sales)", bep.yearlyBreakdown.map { it.breakEvenPctOfSales }),
+                numRow("Margin of Safety Sales (₹)", bep.yearlyBreakdown.map { it.marginOfSafetySales }),
+                decimalRow("Margin of Safety (%)", bep.yearlyBreakdown.map { it.marginOfSafetyPct }),
+                listOf(),
+                titleRow("CASH-FLOW DEBT SERVICE COVERAGE RATIO (DSCR) — OVERALL: ${dscr.overallCashFlowDscr?.let { FormatUtils.formatRatio(it) } ?: "N/A"}"),
                 headerRow(*yrHeaders.toTypedArray()),
-                numRow("Short-Term Bank Borrowings (OD/CC)", r.cma.cma3BalanceSheetAnalysis.map { it.shortTermBankBorrowings }),
-                numRow("Other Current Liabilities & Creditors", r.cma.cma3BalanceSheetAnalysis.map { it.otherCurrentLiabilitiesExclBank }),
-                totalRow("Total Current Liabilities", r.cma.cma3BalanceSheetAnalysis.map { it.totalCurrentLiabilities }),
-                numRow("Term Liabilities (TL)", r.cma.cma3BalanceSheetAnalysis.map { it.totalTermLiabilities }),
-                totalRow("Total Outside Liabilities (TOL)", r.cma.cma3BalanceSheetAnalysis.map { it.totalOutsideLiabilities }),
-                totalRow("Tangible Net Worth (TNW)", r.cma.cma3BalanceSheetAnalysis.map { it.netWorth }),
-                totalRow("TOTAL LIABILITIES", r.cma.cma3BalanceSheetAnalysis.map { it.totalLiabilitiesAndEquity }),
-                numRow("Total Current Assets", r.cma.cma3BalanceSheetAnalysis.map { it.totalCurrentAssets }),
-                numRow("Net Fixed Assets", r.cma.cma3BalanceSheetAnalysis.map { it.netFixedAssets }),
-                totalRow("TOTAL ASSETS", r.cma.cma3BalanceSheetAnalysis.map { it.totalAssets })
+                numRow("Operating Cash Flow (CFO)", dscr.yearlyBreakdown.map { it.operatingCashFlow }),
+                numRow("Interest Added Back (TL + OD)", dscr.yearlyBreakdown.map { it.interestAddedBack }),
+                totalRow("Cash Flow Available for Debt Service (CFADS)", dscr.yearlyBreakdown.map { it.cashFlowAvailableForDebtService }),
+                totalRow("Total Debt Service (Principal + Interest)", dscr.yearlyBreakdown.map { it.totalDebtService }),
+                numRow("Net Surplus After Debt Service", dscr.yearlyBreakdown.map { it.netSurplusAfterDebtService }),
+                listOf(CellValue.Text("Cash-Flow DSCR (x)", 4)) + dscr.yearlyBreakdown.map {
+                    it.cashFlowDscr?.let { v -> CellValue.Number(v, 6) } ?: CellValue.Text("N/A", 4)
+                },
+                listOf(CellValue.Text("Accrual DSCR (x)", 4)) + r.ratiosYears.map {
+                    it.dscr?.let { v -> CellValue.Number(v, 6) } ?: CellValue.Text("N/A", 4)
+                }
             )
         )
 
-        // 11. CMA 4
-        val s11 = SheetData(
-            name = "CMA 4",
-            colWidths = listOf(36.0, 16.0, 16.0, 16.0, 16.0, 16.0),
-            rows = listOf(
-                titleRow("CMA 4: COMPARATIVE STATEMENT OF CURRENT ASSETS & CURRENT LIABILITIES"),
-                headerRow(*yrHeaders.toTypedArray()),
-                numRow("Inventory", r.cma.cma4CurrentAssetsLiabilities.map { it.inventory }),
-                numRow("Trade Receivables", r.cma.cma4CurrentAssetsLiabilities.map { it.receivables }),
-                numRow("Cash & Bank Balance", r.cma.cma4CurrentAssetsLiabilities.map { it.cashAndBankBalance }),
-                numRow("Other Current Assets", r.cma.cma4CurrentAssetsLiabilities.map { it.otherCurrentAssets }),
-                totalRow("Total Current Assets", r.cma.cma4CurrentAssetsLiabilities.map { it.totalCurrentAssets }),
-                numRow("Sundry Creditors", r.cma.cma4CurrentAssetsLiabilities.map { it.sundryCreditors }),
-                numRow("Other Current Liabilities", r.cma.cma4CurrentAssetsLiabilities.map { it.otherCurrentLiabilities }),
-                numRow("Short-Term Bank Borrowings (OD/CC)", r.cma.cma4CurrentAssetsLiabilities.map { it.shortTermBankBorrowings }),
-                totalRow("Total Current Liabilities", r.cma.cma4CurrentAssetsLiabilities.map { it.totalCurrentLiabilities })
-            )
-        )
-
-        // 12. CMA 5
-        val s12 = SheetData(
-            name = "CMA 5",
-            colWidths = listOf(40.0, 16.0, 16.0, 16.0, 16.0, 16.0),
-            rows = listOf(
-                titleRow("CMA 5: MAXIMUM PERMISSIBLE BANK FINANCE (MPBF) & DRAWING POWER"),
-                headerRow(*yrHeaders.toTypedArray()),
-                numRow("Projected Annual Sales", r.cma.cma5MpbfAssessment.map { it.projectedSales }),
-                numRow("Total Current Assets (TCA)", r.cma.cma5MpbfAssessment.map { it.totalCurrentAssets }),
-                numRow("Less: Other Current Liabilities (Excl. Bank)", r.cma.cma5MpbfAssessment.map { it.otherCurrentLiabilities }),
-                totalRow("Working Capital Gap (WCG)", r.cma.cma5MpbfAssessment.map { it.workingCapitalGap }),
-                numRow("Actual Net Working Capital (NWC)", r.cma.cma5MpbfAssessment.map { it.actualNetWorkingCapital }),
-                numRow("Turnover Method: 25% WC Requirement", r.cma.cma5MpbfAssessment.map { it.turnoverWcRequirement25Pct }),
-                numRow("Turnover Method: 5% Borrower Margin", r.cma.cma5MpbfAssessment.map { it.turnoverBorrowerMargin5Pct }),
-                numRow("Turnover Method: 20% Eligible Bank Finance", r.cma.cma5MpbfAssessment.map { it.turnoverEligibleBankFinance20Pct }),
-                numRow("Tandon Method I MPBF", r.cma.cma5MpbfAssessment.map { it.tandon1Mpbf }),
-                numRow("Tandon Method II MPBF", r.cma.cma5MpbfAssessment.map { it.tandon2Mpbf }),
-                totalRow("Selected MPBF (${r.input.mpbfMethod.displayName})", r.cma.cma5MpbfAssessment.map { it.selectedMethodMpbf }),
-                numRow("Proposed OD/CC Bank Limit", r.cma.cma5MpbfAssessment.map { it.proposedBankFinance }),
-                numRow("Excess Borrowing (if any)", r.cma.cma5MpbfAssessment.map { it.excessBorrowingIfAny }),
-                numRow("Paid Stock (Inventory - Creditors)", r.cma.cma5MpbfAssessment.map { it.paidStock }),
-                numRow("DP on Stock", r.cma.cma5MpbfAssessment.map { it.dpOnStock }),
-                numRow("DP on Receivables", r.cma.cma5MpbfAssessment.map { it.dpOnReceivables }),
-                totalRow("Total Drawing Power (DP)", r.cma.cma5MpbfAssessment.map { it.totalDrawingPower })
-            )
-        )
-
-        // 13. CMA 6
-        val s13 = SheetData(
-            name = "CMA 6",
-            colWidths = listOf(40.0, 16.0, 16.0, 16.0, 16.0, 16.0),
-            rows = listOf(
-                titleRow("CMA 6: FUND FLOW STATEMENT"),
-                headerRow(*yrHeaders.toTypedArray()),
-                numRow("Net Profit After Tax", r.cma.cma6FundFlowStatement.map { it.netProfitAfterTax }),
-                numRow("Add: Depreciation", r.cma.cma6FundFlowStatement.map { it.depreciation }),
-                totalRow("Total Long-Term Sources", r.cma.cma6FundFlowStatement.map { it.totalLongTermSources }),
-                numRow("Fixed Asset Additions", r.cma.cma6FundFlowStatement.map { it.fixedAssetAdditions }),
-                numRow("Repayment of Term Loan", r.cma.cma6FundFlowStatement.map { it.repaymentOfTermLoan }),
-                numRow("Proprietor Drawings", r.cma.cma6FundFlowStatement.map { it.proprietorDrawings }),
-                totalRow("Total Long-Term Uses", r.cma.cma6FundFlowStatement.map { it.totalLongTermUses }),
-                totalRow("Long-Term Surplus / (Deficit)", r.cma.cma6FundFlowStatement.map { it.longTermSurplusDeficit }),
-                numRow("Increase in Current Assets", r.cma.cma6FundFlowStatement.map { it.increaseInCurrentAssets }),
-                numRow("Increase in CL (Excl. Bank)", r.cma.cma6FundFlowStatement.map { it.increaseInCurrentLiabilitiesExclBank }),
-                numRow("Increase in Short-Term Bank Borrowings", r.cma.cma6FundFlowStatement.map { it.increaseInShortTermBankBorrowing }),
-                totalRow("Net Change in Working Capital (Matches Surplus)", r.cma.cma6FundFlowStatement.map { it.netChangeInWorkingCapital })
-            )
-        )
-
-        // 14. Financial Ratios
-        val s14 = SheetData(
-            name = "Financial Ratios",
-            colWidths = listOf(36.0, 15.0, 15.0, 15.0, 15.0, 15.0),
-            rows = listOf(
-                titleRow("KEY FINANCIAL & BANKING APPRAISAL RATIOS — $biz"),
-                headerRow("Ratio / Metric", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5"),
-                decimalRow("Current Ratio (x)", r.ratiosYears.map { it.currentRatio }),
-                decimalRow("Debt-Equity Ratio (x)", r.ratiosYears.map { it.debtEquityRatio }),
-                decimalRow("TOL / TNW (x)", r.ratiosYears.map { it.tolToTnwRatio }),
-                listOf(CellValue.Text("DSCR (x)")) + r.ratiosYears.map { it.dscr?.let { d -> CellValue.Number(d, 6) } ?: CellValue.Text("N/A") },
-                listOf(CellValue.Text("Interest Coverage Ratio (x)")) + r.ratiosYears.map { it.interestCoverageRatio?.let { i -> CellValue.Number(i, 6) } ?: CellValue.Text("N/A") },
-                numRow("Working Capital Gap (₹)", r.ratiosYears.map { it.workingCapitalGap }),
-                numRow("Net Working Capital (₹)", r.ratiosYears.map { it.netWorkingCapital }),
-                listOf(CellValue.Text("Drawing Power (₹)")) + r.ratiosYears.map { it.drawingPower?.let { dp -> CellValue.Number(dp, 3) } ?: CellValue.Text("N/A") },
-                decimalRow("Gross Profit Margin (%)", r.ratiosYears.map { it.grossProfitMarginPct }),
-                decimalRow("EBITDA Margin (%)", r.ratiosYears.map { it.ebitdaMarginPct }),
-                decimalRow("Net Profit Margin (%)", r.ratiosYears.map { it.netProfitMarginPct }),
-                numRow("Break-Even Sales (₹)", r.ratiosYears.map { it.breakEvenSales }),
-                decimalRow("Break-Even Point (% of Sales)", r.ratiosYears.map { it.breakEvenPct })
-            )
-        )
-
-        return listOf(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14)
+        return listOf(s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16)
     }
+
+    private fun cmaFormSheet(
+        sheetName: String,
+        table: CmaFormTable,
+        colWidths: List<Double>,
+        businessName: String
+    ): SheetData {
+        return SheetData(
+            name = sheetName,
+            colWidths = colWidths,
+            rows = listOf(
+                titleRow("${table.formCode}: ${table.title.uppercase()} — $businessName"),
+                textRow(table.subtitle),
+                headerRow(*table.headers.toTypedArray())
+            ) + convertStructuredRows(table.rows)
+        )
+    }
+
+    private fun convertStructuredRows(rows: List<CmaTableRow>): List<List<CellValue>> =
+        rows.map { row ->
+            when (row.kind) {
+                CmaRowKind.SECTION_HEADER -> listOf(CellValue.Text(row.label, 4))
+                else -> {
+                    val isTotalStyle = row.kind == CmaRowKind.TOTAL || row.kind == CmaRowKind.SUBTOTAL
+                    val labelCell = CellValue.Text(row.label, if (isTotalStyle) 4 else 0)
+                    val valueCells = row.values.mapIndexed { idx, display ->
+                        val raw = row.rawNumbers.getOrNull(idx)
+                        if (raw != null) {
+                            val numStyle = when {
+                                row.isDecimal -> 6
+                                isTotalStyle -> 5
+                                else -> 3
+                            }
+                            CellValue.Number(if (row.isDecimal) raw else round(raw), numStyle)
+                        } else {
+                            CellValue.Text(display, if (isTotalStyle) 4 else 0)
+                        }
+                    }
+                    listOf(labelCell) + valueCells
+                }
+            }
+        }
 
     private fun titleRow(title: String) = listOf(CellValue.Text(title, 1))
     private fun headerRow(vararg cols: String) = cols.map { CellValue.Text(it, 2) }

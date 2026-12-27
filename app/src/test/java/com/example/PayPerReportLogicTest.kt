@@ -21,21 +21,31 @@ class PayPerReportLogicTest {
 
     @Test
     fun `package tier gating unlocks strictly matching export formats`() {
+        // Standard Bank Loan Project Report (no CMA) is always FREE
+        assertTrue(ReportPackageTier.NONE.allowsExport(ExportKind.STANDARD_LOAN_REPORT_PDF))
         assertFalse(ReportPackageTier.NONE.allowsExport(ExportKind.PROJECT_REPORT_PDF))
         assertFalse(ReportPackageTier.NONE.allowsExport(ExportKind.CMA_PDF))
         assertFalse(ReportPackageTier.NONE.allowsExport(ExportKind.EXCEL_WORKBOOK))
 
-        assertTrue(ReportPackageTier.BASIC.allowsExport(ExportKind.PROJECT_REPORT_PDF))
+        assertTrue(ReportPackageTier.BASIC.allowsExport(ExportKind.STANDARD_LOAN_REPORT_PDF))
+        assertFalse(ReportPackageTier.BASIC.allowsExport(ExportKind.PROJECT_REPORT_PDF))
         assertFalse(ReportPackageTier.BASIC.allowsExport(ExportKind.CMA_PDF))
         assertFalse(ReportPackageTier.BASIC.allowsExport(ExportKind.EXCEL_WORKBOOK))
 
+        // Premium ₹1,000 tier unlocks full Project Report + CMA & Ratio/Balance Sheet Analysis
+        assertTrue(ReportPackageTier.WITH_CMA.allowsExport(ExportKind.STANDARD_LOAN_REPORT_PDF))
         assertTrue(ReportPackageTier.WITH_CMA.allowsExport(ExportKind.PROJECT_REPORT_PDF))
         assertTrue(ReportPackageTier.WITH_CMA.allowsExport(ExportKind.CMA_PDF))
         assertFalse(ReportPackageTier.WITH_CMA.allowsExport(ExportKind.EXCEL_WORKBOOK))
 
+        assertTrue(ReportPackageTier.WITH_CMA_EXCEL.allowsExport(ExportKind.STANDARD_LOAN_REPORT_PDF))
         assertTrue(ReportPackageTier.WITH_CMA_EXCEL.allowsExport(ExportKind.PROJECT_REPORT_PDF))
         assertTrue(ReportPackageTier.WITH_CMA_EXCEL.allowsExport(ExportKind.CMA_PDF))
         assertTrue(ReportPackageTier.WITH_CMA_EXCEL.allowsExport(ExportKind.EXCEL_WORKBOOK))
+        assertTrue(ReportPackageTier.WITH_CMA_EXCEL.allowsExport(ExportKind.AMORTIZATION_CSV))
+        assertTrue(ReportPackageTier.WITH_CMA_EXCEL.allowsExport(ExportKind.FINANCIAL_PROJECTIONS_CSV))
+        assertFalse(ReportPackageTier.WITH_CMA.allowsExport(ExportKind.AMORTIZATION_CSV))
+        assertFalse(ReportPackageTier.WITH_CMA.allowsExport(ExportKind.FINANCIAL_PROJECTIONS_CSV))
     }
 
     @Test
@@ -89,18 +99,38 @@ class PayPerReportLogicTest {
     }
 
     @Test
-    fun `pricing calculation applies admin prices, add-ons, and upgrade credit`() {
+    fun `pricing calculation applies admin prices, minimum 1000 floor, add-ons, and upgrade credit`() {
         val cfg = PricingConfig(
-            basicReportPriceInr = 350.0,
-            reportWithCmaPriceInr = 700.0,
-            reportWithCmaExcelPriceInr = 1200.0
+            basicReportPriceInr = 1200.0,
+            reportWithCmaPriceInr = 1600.0,
+            reportWithCmaExcelPriceInr = 2200.0
         )
-        assertEquals(350.0, cfg.calculatePayableInr(ReportPackageTier.BASIC, emptySet()), 0.01)
-        assertEquals(700.0, cfg.calculatePayableInr(ReportPackageTier.WITH_CMA, emptySet()), 0.01)
-        // With CA review add-on (249 INR)
-        assertEquals(949.0, cfg.calculatePayableInr(ReportPackageTier.WITH_CMA, setOf("ca_review")), 0.01)
-        // Upgrade from Basic (350 paid) to Complete Bundle (1200) = 850 difference
-        assertEquals(850.0, cfg.calculatePayableInr(ReportPackageTier.WITH_CMA_EXCEL, emptySet(), 350.0), 0.01)
+        assertEquals(1200.0, cfg.calculatePayableInr(ReportPackageTier.BASIC, emptySet()), 0.01)
+        assertEquals(1600.0, cfg.calculatePayableInr(ReportPackageTier.WITH_CMA, emptySet()), 0.01)
+        // With Bank Branch Sanction Summary add-on (199 INR)
+        assertEquals(1799.0, cfg.calculatePayableInr(ReportPackageTier.WITH_CMA, setOf("executive_pitch")), 0.01)
+        // Upgrade from Basic (1200 paid) to Complete Bundle (2200) = 1000 difference
+        assertEquals(1000.0, cfg.calculatePayableInr(ReportPackageTier.WITH_CMA_EXCEL, emptySet(), 1200.0), 0.01)
+
+        // Minimum ₹1,000 floor enforced when lower prices are supplied
+        val lowCfg = PricingConfig(basicReportPriceInr = 350.0, reportWithCmaPriceInr = 700.0, reportWithCmaExcelPriceInr = 999.0)
+        assertEquals(1000.0, lowCfg.calculatePayableInr(ReportPackageTier.BASIC, emptySet()), 0.01)
+        assertEquals(1000.0, lowCfg.calculatePayableInr(ReportPackageTier.WITH_CMA, emptySet()), 0.01)
+        assertEquals(1000.0, lowCfg.calculatePayableInr(ReportPackageTier.WITH_CMA_EXCEL, emptySet()), 0.01)
+    }
+
+    @Test
+    fun `ca certified add-on options are removed from defaults and filtered out of legacy configs`() {
+        val defaultAddOns = PricingConfig.defaultAddOns()
+        assertFalse(defaultAddOns.any { it.id == "ca_review" || it.name.contains("CA Cert", ignoreCase = true) })
+
+        val legacyJson = """[{"id":"ca_review","name":"CA Certification Review Checklist","description":"Legacy","priceInr":249.0,"enabled":true},{"id":"subsidy_note","name":"PMEGP / MUDRA / CGTMSE Eligibility Note","description":"Scheme","priceInr":149.0,"enabled":true}]"""
+        val legacyConfig = PricingConfig(addOnServicesJson = legacyJson)
+        val parsed = legacyConfig.parseAddOns()
+        assertEquals(1, parsed.size)
+        assertEquals("subsidy_note", parsed.first().id)
+        // Selecting deprecated ca_review adds 0 INR
+        assertEquals(1000.0, legacyConfig.calculatePayableInr(ReportPackageTier.BASIC, setOf("ca_review")), 0.01)
     }
 
     @Test

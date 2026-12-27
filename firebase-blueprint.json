@@ -71,7 +71,7 @@
     },
     "PaymentOrder": {
       "title": "PaymentOrder",
-      "description": "Per-report purchase record with unique order ID, transaction ID, and verification status",
+      "description": "Per-report purchase record with unique order ID, transaction ID, loyalty discount snapshot, and verification status",
       "type": "object",
       "properties": {
         "orderId": { "type": "string" },
@@ -86,6 +86,13 @@
         "addOnIds": { "type": "array", "items": { "type": "string" } },
         "addOnSummary": { "type": "string" },
         "priceInr": { "type": "number" },
+        "originalPriceInr": { "type": "number" },
+        "membershipId": { "type": "string" },
+        "membershipDiscountPct": { "type": "integer" },
+        "membershipDiscountAmountInr": { "type": "number" },
+        "taxRatePct": { "type": "number" },
+        "taxAmountInr": { "type": "number" },
+        "couponCode": { "type": "string" },
         "gatewayProvider": { "type": "string" },
         "gatewayMode": { "type": "string" },
         "gatewayOrderId": { "type": "string" },
@@ -145,6 +152,320 @@
         "reason",
         "createdAt"
       ]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Registered customer profile with unique referral code and server-maintained referral reward balance",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "referredByCode": { "type": "string" },
+        "referredByUid": { "type": "string" },
+        "referralRewardBalanceInr": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "referralCode", "referralRewardBalanceInr", "createdAt", "updatedAt"]
+    },
+    "LoyaltyMembership": {
+      "title": "LoyaltyMembership",
+      "description": "Backend-managed Project Pro Loyalty Membership state with annual slabs, validity, and status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "membershipId": { "type": "string" },
+        "status": { "type": "string" },
+        "currentDiscountPct": { "type": "integer" },
+        "startDateMs": { "type": "integer" },
+        "expiryDateMs": { "type": "integer" },
+        "annualEligibleReportCount": { "type": "integer" },
+        "qualifyingReportCount": { "type": "integer" },
+        "lifetimeEligibleReportCount": { "type": "integer" },
+        "renewalCycleNumber": { "type": "integer" },
+        "lastProcessedRenewalCycleId": { "type": "string" },
+        "statusReason": { "type": "string" },
+        "supportContact": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "status",
+        "currentDiscountPct",
+        "annualEligibleReportCount",
+        "qualifyingReportCount",
+        "lifetimeEligibleReportCount",
+        "renewalCycleNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MembershipHistory": {
+      "title": "MembershipHistory",
+      "description": "Immutable historical log of membership activations, renewals, slab upgrades, expirations, suspensions, and revocations",
+      "type": "object",
+      "properties": {
+        "historyId": { "type": "string" },
+        "userId": { "type": "string" },
+        "membershipId": { "type": "string" },
+        "eventType": { "type": "string" },
+        "previousStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "previousDiscountPct": { "type": "integer" },
+        "newDiscountPct": { "type": "integer" },
+        "cycleReportCount": { "type": "integer" },
+        "lifetimeReportCount": { "type": "integer" },
+        "cycleStartDateMs": { "type": "integer" },
+        "cycleExpiryDateMs": { "type": "integer" },
+        "reason": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "historyId",
+        "userId",
+        "eventType",
+        "previousStatus",
+        "newStatus",
+        "previousDiscountPct",
+        "newDiscountPct",
+        "idempotencyKey",
+        "createdAt"
+      ]
+    },
+    "ReportTransaction": {
+      "title": "ReportTransaction",
+      "description": "Idempotent report payment ledger storing discount, tax, membership details, and eligibility flags",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "reportId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "businessName": { "type": "string" },
+        "reportPackage": { "type": "string" },
+        "originalPriceInr": { "type": "number" },
+        "eligibleChargeInr": { "type": "number" },
+        "addOnChargeInr": { "type": "number" },
+        "membershipId": { "type": "string" },
+        "membershipStatusAtPurchase": { "type": "string" },
+        "discountPct": { "type": "integer" },
+        "discountAmountInr": { "type": "number" },
+        "taxRatePct": { "type": "number" },
+        "taxAmountInr": { "type": "number" },
+        "couponCode": { "type": "string" },
+        "finalPayableInr": { "type": "number" },
+        "paymentStatus": { "type": "string" },
+        "gatewayMode": { "type": "string" },
+        "completedFlag": { "type": "boolean" },
+        "refundedFlag": { "type": "boolean" },
+        "cancelledFlag": { "type": "boolean" },
+        "testTransactionFlag": { "type": "boolean" },
+        "countedForMembership": { "type": "boolean" },
+        "membershipCycleNumber": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "transactionId",
+        "orderId",
+        "reportId",
+        "userId",
+        "originalPriceInr",
+        "discountPct",
+        "discountAmountInr",
+        "taxAmountInr",
+        "finalPayableInr",
+        "paymentStatus",
+        "gatewayMode",
+        "countedForMembership",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Unique customer referral code registry mapping code to owner UID",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "activeFlag": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "userId", "activeFlag", "createdAt"]
+    },
+    "ReferralTransaction": {
+      "title": "ReferralTransaction",
+      "description": "Separate referral tracking and reward ledger isolated from report-generation membership eligibility",
+      "type": "object",
+      "properties": {
+        "refTxnId": { "type": "string" },
+        "referralCode": { "type": "string" },
+        "referrerUid": { "type": "string" },
+        "referrerEmail": { "type": "string" },
+        "referredUid": { "type": "string" },
+        "referredEmail": { "type": "string" },
+        "triggerTransactionId": { "type": "string" },
+        "status": { "type": "string" },
+        "rewardAmountInr": { "type": "number" },
+        "countedTowardReportMilestones": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "refTxnId",
+        "referralCode",
+        "referrerUid",
+        "referredUid",
+        "status",
+        "rewardAmountInr",
+        "countedTowardReportMilestones",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MembershipNotification": {
+      "title": "MembershipNotification",
+      "description": "User-facing loyalty membership milestone, renewal, expiry, and revocation notifications",
+      "type": "object",
+      "properties": {
+        "notifId": { "type": "string" },
+        "userId": { "type": "string" },
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "readFlag": { "type": "boolean" },
+        "idempotencyKey": { "type": "string" },
+        "readAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notifId", "userId", "type", "title", "message", "readFlag", "idempotencyKey", "createdAt"]
+    },
+    "MembershipSettings": {
+      "title": "MembershipSettings",
+      "description": "Global admin-controlled loyalty program tax, coupon stacking, referral reward, and support policy settings",
+      "type": "object",
+      "properties": {
+        "programName": { "type": "string" },
+        "taxRatePct": { "type": "number" },
+        "applyDiscountToTaxes": { "type": "boolean" },
+        "allowCouponStacking": { "type": "boolean" },
+        "incompatibleCoupons": { "type": "array", "items": { "type": "string" } },
+        "referralRewardInr": { "type": "number" },
+        "supportEmail": { "type": "string" },
+        "supportPhone": { "type": "string" },
+        "termsSummary": { "type": "string" },
+        "updatedByEmail": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "programName",
+        "taxRatePct",
+        "applyDiscountToTaxes",
+        "allowCouponStacking",
+        "referralRewardInr",
+        "supportEmail",
+        "updatedAt"
+      ]
+    },
+    "ReportJob": {
+      "title": "ReportJob",
+      "description": "Per-user asynchronous report generation job tracking status, progress, idempotency key, and safe retry metadata",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "reportId": { "type": "string" },
+        "reportFormat": { "type": "string" },
+        "businessName": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "status": { "type": "string" },
+        "progressPct": { "type": "integer" },
+        "stageLabel": { "type": "string" },
+        "estimatedSecondsRemaining": { "type": "integer" },
+        "retryCount": { "type": "integer" },
+        "errorMessage": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "completedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId",
+        "userId",
+        "reportId",
+        "reportFormat",
+        "idempotencyKey",
+        "status",
+        "progressPct",
+        "stageLabel",
+        "retryCount",
+        "createdAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CalculationCacheEntry": {
+      "title": "CalculationCacheEntry",
+      "description": "Server-only PII-free reusable financial calculation output keyed by canonical SHA-256 financial hash + engineVersion + configVersion",
+      "type": "object",
+      "properties": {
+        "cacheKey": { "type": "string" },
+        "engineVersion": { "type": "string" },
+        "configVersion": { "type": "string" },
+        "calculationOutputJson": { "type": "string" },
+        "hitCount": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "lastAccessedAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cacheKey",
+        "engineVersion",
+        "configVersion",
+        "calculationOutputJson",
+        "hitCount",
+        "expiresAtMs",
+        "updatedAt"
+      ]
+    },
+    "CalculationCacheStats": {
+      "title": "CalculationCacheStats",
+      "description": "Admin-only calculation cache hit/miss, coalescing, eviction, and active version telemetry",
+      "type": "object",
+      "properties": {
+        "hits": { "type": "integer" },
+        "misses": { "type": "integer" },
+        "coalescedHits": { "type": "integer" },
+        "evictions": { "type": "integer" },
+        "expirations": { "type": "integer" },
+        "manualClears": { "type": "integer" },
+        "activeEntries": { "type": "integer" },
+        "hitRatePct": { "type": "number" },
+        "engineVersion": { "type": "string" },
+        "configVersion": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hits",
+        "misses",
+        "coalescedHits",
+        "activeEntries",
+        "engineVersion",
+        "configVersion",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -167,6 +488,50 @@
     "/payment_audit_logs/{auditId}": {
       "schema": { "$ref": "#/entities/PaymentAuditLog" },
       "description": "Immutable audit log required for any admin payment record modification"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Registered user profiles with unique referral code and server-controlled referral reward balance"
+    },
+    "/memberships/{userId}": {
+      "schema": { "$ref": "#/entities/LoyaltyMembership" },
+      "description": "Backend-controlled Project Pro Loyalty Membership records per customer"
+    },
+    "/membership_history/{historyId}": {
+      "schema": { "$ref": "#/entities/MembershipHistory" },
+      "description": "Immutable historical log of membership lifecycle events"
+    },
+    "/report_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/ReportTransaction" },
+      "description": "Idempotent report payment and discount audit records"
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "Unique referral code registry"
+    },
+    "/referral_transactions/{refTxnId}": {
+      "schema": { "$ref": "#/entities/ReferralTransaction" },
+      "description": "Referral tracking and reward payout records isolated from report milestones"
+    },
+    "/membership_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/MembershipNotification" },
+      "description": "Loyalty membership alerts and milestone notifications"
+    },
+    "/membership_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/MembershipSettings" },
+      "description": "Global loyalty membership tax, coupon, referral reward, and support contact settings"
+    },
+    "/report_jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ReportJob" },
+      "description": "Per-user asynchronous report generation job queue and status history"
+    },
+    "/calculation_cache/{cacheKey}": {
+      "schema": { "$ref": "#/entities/CalculationCacheEntry" },
+      "description": "Server-only PII-free reusable financial calculation cache entries"
+    },
+    "/calculation_cache_stats/{docId}": {
+      "schema": { "$ref": "#/entities/CalculationCacheStats" },
+      "description": "Admin-only calculation cache hit/miss and version telemetry"
     }
   }
 }

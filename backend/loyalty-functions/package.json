@@ -1,0 +1,14 @@
+{
+  "name": "project-pro-loyalty-backend",
+  "version": "1.0.0",
+  "description": "Trusted backend functions for Project Pro Loyalty Membership eligibility, annual slabs, idempotent renewals, discounts, and referrals",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test loyaltyEngine.test.js",
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.0.2"
+  }
+}

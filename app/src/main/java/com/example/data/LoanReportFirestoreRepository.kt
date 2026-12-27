@@ -21,10 +21,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 class LoanReportFirestoreRepository(context: Context) {
@@ -166,17 +168,22 @@ class LoanReportFirestoreRepository(context: Context) {
         industryName: String,
         sectionOverrides: Map<String, String>,
         checklist: List<ChecklistItem>,
-        markAsUnpaidReady: Boolean = false
-    ): Result<String> {
+        markAsUnpaidReady: Boolean = false,
+        knownNewDocument: Boolean = false
+    ): Result<String> = withContext(Dispatchers.IO) {
         val serialized = ProjectInputSerializer.serialize(input, sectionOverrides, checklist)
         val reportId = reportIdOverride?.takeIf { it.isNotBlank() }
             ?: existingReport?.reportId?.takeIf { it.isNotBlank() }
             ?: "REP_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8).uppercase()}"
         val path = "$COL_REPORTS/$reportId"
 
-        return try {
+        try {
             val docRef = db.document(path)
-            val alreadyExists = existingReport != null || docRef.get().await().exists()
+            val alreadyExists = when {
+                existingReport != null -> true
+                knownNewDocument -> false
+                else -> docRef.get().await().exists()
+            }
             if (!alreadyExists) {
                 val status = if (markAsUnpaidReady) ReportRecordStatus.UNPAID.code else ReportRecordStatus.DRAFT.code
                 val data = mapOf(
@@ -251,11 +258,19 @@ class LoanReportFirestoreRepository(context: Context) {
         tier: ReportPackageTier,
         addOnIds: List<String>,
         addOnSummary: String,
-        priceInr: Double
+        priceInr: Double,
+        loyaltyQuote: com.example.loyalty.LoyaltyPricingQuote? = null
     ): Result<PaymentOrderRecord> {
         val orderId = createdGatewayOrder.orderId
         val path = "$COL_ORDERS/$orderId"
         val nowMs = System.currentTimeMillis()
+        val originalPrice = loyaltyQuote?.originalPriceInr ?: priceInr
+        val membershipId = loyaltyQuote?.membershipId.orEmpty()
+        val discountPct = loyaltyQuote?.discountPct ?: 0
+        val discountAmt = loyaltyQuote?.discountAmountInr ?: 0.0
+        val taxRate = loyaltyQuote?.taxRatePct ?: 0.0
+        val taxAmt = loyaltyQuote?.taxAmountInr ?: 0.0
+        val appliedCoupon = loyaltyQuote?.couponCode.orEmpty()
         val payload = mapOf(
             "orderId" to orderId,
             "userId" to userId,
@@ -269,6 +284,13 @@ class LoanReportFirestoreRepository(context: Context) {
             "addOnIds" to addOnIds,
             "addOnSummary" to addOnSummary,
             "priceInr" to priceInr,
+            "originalPriceInr" to originalPrice,
+            "membershipId" to membershipId,
+            "membershipDiscountPct" to discountPct,
+            "membershipDiscountAmountInr" to discountAmt,
+            "taxRatePct" to taxRate,
+            "taxAmountInr" to taxAmt,
+            "couponCode" to appliedCoupon,
             "gatewayProvider" to createdGatewayOrder.gatewayProvider.code,
             "gatewayMode" to createdGatewayOrder.gatewayMode.code,
             "gatewayOrderId" to createdGatewayOrder.gatewayOrderId,
@@ -301,6 +323,13 @@ class LoanReportFirestoreRepository(context: Context) {
                     addOnIds = addOnIds,
                     addOnSummary = addOnSummary,
                     priceInr = priceInr,
+                    originalPriceInr = originalPrice,
+                    membershipId = membershipId,
+                    membershipDiscountPct = discountPct,
+                    membershipDiscountAmountInr = discountAmt,
+                    taxRatePct = taxRate,
+                    taxAmountInr = taxAmt,
+                    couponCode = appliedCoupon,
                     gatewayProvider = createdGatewayOrder.gatewayProvider.code,
                     gatewayMode = createdGatewayOrder.gatewayMode.code,
                     gatewayOrderId = createdGatewayOrder.gatewayOrderId,

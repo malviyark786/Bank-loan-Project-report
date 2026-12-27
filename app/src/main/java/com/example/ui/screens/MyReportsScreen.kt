@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,8 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
@@ -30,6 +36,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -49,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +72,7 @@ import com.example.billing.ReportRecordStatus
 import com.example.billing.SavedReportRecord
 import com.example.engine.FormatUtils
 import com.example.ui.components.PendingPaymentRecoveryBanner
+import com.example.ui.components.ReportJobHistorySection
 import com.example.ui.theme.LedgerNumberStyle
 import com.example.viewmodel.AppTab
 import com.example.viewmodel.LoanReportUiState
@@ -71,31 +81,70 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class ReportFilter(val label: String) {
+private enum class SavedFacilityFilter(val label: String) {
     ALL("All"),
-    DRAFTS("Drafts"),
-    UNPAID("Unpaid"),
-    PAID("Paid"),
-    DOWNLOADABLE("Downloadable")
+    PAID("Premium Paid"),
+    DRAFTS("Standard / Drafts"),
+    TERM_LOAN("Term Loan"),
+    OD_CC("OD / CC"),
+    BOTH("Both"),
+    SUBSIDY("PMEGP / CMEGP")
 }
 
 @Composable
 fun MyReportsScreen(
     state: LoanReportUiState,
     viewModel: LoanReportViewModel,
+    onOpenReadyJob: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var topSectionTab by remember { mutableIntStateOf(0) } // 0 = Saved Reports, 1 = Payment History
-    var selectedFilter by remember { mutableStateOf(ReportFilter.ALL) }
-    val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
+    BackHandler { viewModel.selectTab(AppTab.HOME) }
 
-    val filteredReports = remember(state.myReports, selectedFilter) {
-        when (selectedFilter) {
-            ReportFilter.ALL -> state.myReports
-            ReportFilter.DRAFTS -> state.myReports.filter { it.statusEnum == ReportRecordStatus.DRAFT }
-            ReportFilter.UNPAID -> state.myReports.filter { !it.paidUnlocked }
-            ReportFilter.PAID -> state.myReports.filter { it.paidUnlocked }
-            ReportFilter.DOWNLOADABLE -> state.myReports.filter { it.paidUnlocked }
+    val dateFmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var facilityFilter by rememberSaveable { mutableStateOf(SavedFacilityFilter.ALL) }
+
+    // Pre-build a lightweight lowercase search index once per list update so typing in
+    // Search never scans raw JSON keys or allocates megabytes of temporary strings.
+    val searchIndexById = remember(state.myReports) {
+        val schemeRegex = Regex("\"loanSchemeName\"\\s*:\\s*\"([^\"]*)\"")
+        val bankRegex = Regex("\"submittedToBank\"\\s*:\\s*\"([^\"]*)\"")
+        state.myReports.associate { record ->
+            val scheme = schemeRegex.find(record.inputJson)?.groupValues?.getOrNull(1).orEmpty()
+            val bank = bankRegex.find(record.inputJson)?.groupValues?.getOrNull(1).orEmpty()
+            val isSubsidy = record.inputJson.contains("\"PMEGP\"") || record.inputJson.contains("\"CMEGP\"")
+            val haystack = buildString {
+                append(record.businessName)
+                append(' ')
+                append(record.proprietorName)
+                append(' ')
+                append(record.industryName)
+                append(' ')
+                append(record.loanType)
+                append(' ')
+                append(scheme)
+                append(' ')
+                append(bank)
+            }.lowercase()
+            record.reportId to Pair(haystack, isSubsidy)
+        }
+    }
+
+    val filteredReports = remember(state.myReports, searchIndexById, searchQuery, facilityFilter) {
+        val q = searchQuery.trim().lowercase()
+        state.myReports.filter { record ->
+            val entry = searchIndexById[record.reportId]
+            val matchesQuery = q.isEmpty() || (entry?.first?.contains(q) == true)
+            val matchesFilter = when (facilityFilter) {
+                SavedFacilityFilter.ALL -> true
+                SavedFacilityFilter.PAID -> record.paidUnlocked
+                SavedFacilityFilter.DRAFTS -> !record.paidUnlocked
+                SavedFacilityFilter.TERM_LOAN -> record.loanType.equals("TERM_LOAN", ignoreCase = true)
+                SavedFacilityFilter.OD_CC -> record.loanType.equals("OD_CC", ignoreCase = true)
+                SavedFacilityFilter.BOTH -> record.loanType.equals("BOTH", ignoreCase = true)
+                SavedFacilityFilter.SUBSIDY -> entry?.second == true
+            }
+            matchesQuery && matchesFilter
         }
     }
 
@@ -105,27 +154,42 @@ fun MyReportsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(
+                        onClick = { viewModel.selectTab(AppTab.HOME) },
+                        modifier = Modifier.testTag("my_reports_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Home",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "My Reports & Payments",
+                            text = "Saved Reports (${state.myReports.size})",
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Re-download & revise paid reports anytime • Pay per new report only",
+                            text = "Search, clone, edit or download any saved proposal",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
                         OutlinedButton(
                             onClick = { viewModel.saveCurrentReport(markAsUnpaidReady = false) },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("save_current_draft_button")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_current_draft_button")
                         ) {
                             Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -134,7 +198,9 @@ fun MyReportsScreen(
                         Button(
                             onClick = { viewModel.startNewReport() },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("start_new_report_button")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("start_new_report_button")
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -143,127 +209,117 @@ fun MyReportsScreen(
                     }
                 }
 
-                TabRow(selectedTabIndex = topSectionTab) {
-                    Tab(
-                        selected = topSectionTab == 0,
-                        onClick = { topSectionTab = 0 },
-                        text = { Text("Saved Reports (${state.myReports.size})") },
-                        icon = { Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        modifier = Modifier.testTag("tab_saved_reports")
-                    )
-                    Tab(
-                        selected = topSectionTab == 1,
-                        onClick = { topSectionTab = 1 },
-                        text = { Text("Payment History (${state.myOrders.size})") },
-                        icon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                        modifier = Modifier.testTag("tab_payment_history")
-                    )
-                }
-            }
-        }
-
-        if (state.pendingOrders.isNotEmpty()) {
-            PendingPaymentRecoveryBanner(
-                pendingOrders = state.pendingOrders,
-                isRecovering = state.isRecoveringPayment,
-                onRecoverClick = { viewModel.recoverPendingOrder(it) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-        }
-
-        if (topSectionTab == 0) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReportFilter.entries.forEach { filter ->
-                    FilterChip(
-                        selected = selectedFilter == filter,
-                        onClick = { selectedFilter = filter },
-                        label = { Text(filter.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.testTag("reports_filter_${filter.name.lowercase()}")
-                    )
-                }
-            }
-
-            if (filteredReports.isEmpty()) {
-                EmptyStateCard(
-                    title = "No ${selectedFilter.label.lowercase()} reports yet",
-                    subtitle = "Fill in basic business details on the Input tab, preview the report for free, and save or pay per report when ready.",
-                    actionLabel = "Create Project Report",
-                    onAction = { viewModel.selectTab(AppTab.INPUT) },
-                    modifier = Modifier.padding(16.dp)
-                )
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredReports, key = { it.reportId }) { record ->
-                        SavedReportItemCard(
-                            record = record,
-                            isActive = record.reportId == state.activeReportId,
-                            dateText = record.updatedAt?.toDate()?.let { dateFmt.format(it) } ?: "Just now",
-                            onOpenEdit = { viewModel.openSavedReport(record, AppTab.INPUT) },
-                            onOpenPreview = { viewModel.openSavedReport(record, AppTab.REPORT) },
-                            onPayOrDownload = {
-                                viewModel.openSavedReport(record, AppTab.EXPORT)
-                                if (!record.paidUnlocked) {
-                                    viewModel.openCheckoutForCurrentReport(ReportPackageTier.WITH_CMA_EXCEL)
+                if (state.myReports.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search client, firm, industry or scheme (Mudra, PMEGP...)") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search saved reports") },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                                    }
                                 }
                             },
-                            onDeleteDraft = { viewModel.deleteDraftReport(record) }
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("my_reports_search_input")
                         )
-                    }
-                    item { Spacer(Modifier.height(16.dp)) }
-                }
-            }
-        } else {
-            if (state.myOrders.isEmpty()) {
-                EmptyStateCard(
-                    title = "No payment transactions yet",
-                    subtitle = "Each final report you purchase generates a unique Order ID, Transaction ID, and receipt stored here.",
-                    actionLabel = "Preview & Purchase a Report",
-                    onAction = { viewModel.selectTab(AppTab.REPORT) },
-                    modifier = Modifier.padding(16.dp)
-                )
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(state.myOrders, key = { it.orderId }) { order ->
-                        PaymentHistoryCard(
-                            order = order,
-                            dateText = if (order.purchaseDateMs > 0L) dateFmt.format(Date(order.purchaseDateMs)) else "—",
-                            isRecovering = state.isRecoveringPayment,
-                            onRecover = { viewModel.recoverPendingOrder(order) },
-                            onRetry = {
-                                val linked = state.myReports.firstOrNull { it.reportId == order.reportId }
-                                if (linked != null) {
-                                    viewModel.openSavedReport(linked, AppTab.EXPORT)
-                                }
-                                viewModel.openCheckoutForCurrentReport(order.tierEnum)
-                            },
-                            onOpenReport = {
-                                val linked = state.myReports.firstOrNull { it.reportId == order.reportId }
-                                if (linked != null) {
-                                    viewModel.openSavedReport(linked, AppTab.EXPORT)
-                                }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SavedFacilityFilter.entries.forEach { filter ->
+                                FilterChip(
+                                    selected = facilityFilter == filter,
+                                    onClick = { facilityFilter = filter },
+                                    label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
+                                    modifier = Modifier.testTag("my_reports_filter_${filter.name.lowercase()}")
+                                )
                             }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+
+        if (state.myReports.isEmpty()) {
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (state.reportJobs.isNotEmpty()) {
+                    item(key = "empty_recent_report_jobs") {
+                        ReportJobHistorySection(
+                            jobs = state.reportJobs,
+                            readyJobIds = state.readyJobDocuments.keys,
+                            onOpenReadyJob = onOpenReadyJob,
+                            onRetryJob = { jobId -> viewModel.retryReportJob(jobId) }
                         )
                     }
-                    item { Spacer(Modifier.height(16.dp)) }
                 }
+                item(key = "empty_reports_card") {
+                    EmptyStateCard(
+                        title = "No saved reports yet",
+                        subtitle = "Enter your loan details on Home or Customize, review your compact 12-section Project Report & CMA preview, and export clean PDF & Excel files.",
+                        actionLabel = "Create Project Report",
+                        onAction = { viewModel.selectTab(AppTab.HOME) }
+                    )
+                }
+            }
+        } else if (filteredReports.isEmpty()) {
+            EmptyStateCard(
+                title = "No matching reports",
+                subtitle = "No saved reports match \"$searchQuery\" under ${facilityFilter.label}. Clear filters to see all ${state.myReports.size} reports.",
+                actionLabel = "Clear Filters",
+                onAction = {
+                    searchQuery = ""
+                    facilityFilter = SavedFacilityFilter.ALL
+                },
+                modifier = Modifier.padding(16.dp)
+            )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (state.reportJobs.isNotEmpty()) {
+                    item(key = "recent_report_jobs") {
+                        ReportJobHistorySection(
+                            jobs = state.reportJobs,
+                            readyJobIds = state.readyJobDocuments.keys,
+                            onOpenReadyJob = onOpenReadyJob,
+                            onRetryJob = { jobId -> viewModel.retryReportJob(jobId) }
+                        )
+                    }
+                }
+                items(filteredReports, key = { it.reportId }) { record ->
+                    SavedReportItemCard(
+                        record = record,
+                        isActive = record.reportId == state.activeReportId,
+                        dateText = record.updatedAt?.toDate()?.let { dateFmt.format(it) } ?: "Just now",
+                        onOpenEdit = { viewModel.openSavedReport(record, AppTab.INPUT) },
+                        onOpenReport = { viewModel.openSavedReport(record, AppTab.REPORT) },
+                        onClone = { viewModel.cloneSavedReport(record) },
+                        onDeleteDraft = { viewModel.deleteDraftReport(record) }
+                    )
+                }
+                item { Spacer(Modifier.height(16.dp)) }
             }
         }
     }
@@ -275,11 +331,12 @@ private fun SavedReportItemCard(
     isActive: Boolean,
     dateText: String,
     onOpenEdit: () -> Unit,
-    onOpenPreview: () -> Unit,
-    onPayOrDownload: () -> Unit,
+    onOpenReport: () -> Unit,
+    onClone: () -> Unit,
     onDeleteDraft: () -> Unit
 ) {
     val isPaid = record.paidUnlocked
+    val isFreeMode = com.example.viewmodel.LoanReportUiState.FREE_FOR_ALL_MODE
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
@@ -321,43 +378,30 @@ private fun SavedReportItemCard(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isPaid) Color(0xFFE6F4EA) else Color(0xFFFFF4E5)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (!isFreeMode) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isPaid) Color(0xFFDCFCE7) else MaterialTheme.colorScheme.surfaceVariant
                     ) {
-                        Icon(
-                            imageVector = if (isPaid) Icons.Default.CheckCircle else Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = if (isPaid) Color(0xFF1E7E34) else Color(0xFFB45309),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isPaid) record.tierEnum.shortLabel else record.statusEnum.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPaid) Color(0xFF14532D) else Color(0xFF9A3412)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPaid) Icons.Default.CheckCircle else Icons.Default.Description,
+                                contentDescription = null,
+                                tint = if (isPaid) Color(0xFF15803D) else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isPaid) "Premium Unlocked" else "Standard Free",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isPaid) Color(0xFF14532D) else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-            }
-
-            if (isPaid) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Paid ${FormatUtils.formatInr(record.paidPriceInr)} • Order ${record.paidOrderId} • Downloads: ${record.downloadCount} (${record.downloadStatus})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
                 }
             }
 
@@ -369,33 +413,40 @@ private fun SavedReportItemCard(
                 OutlinedButton(
                     onClick = onOpenEdit,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isPaid) "Revise" else "Edit", style = MaterialTheme.typography.labelMedium)
+                    Text("Edit", style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
-                    onClick = onOpenPreview,
+                    onClick = onClone,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("clone_report_${record.reportId}")
                 ) {
-                    Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Preview", style = MaterialTheme.typography.labelMedium)
+                    Text("Clone", style = MaterialTheme.typography.labelMedium)
                 }
                 Button(
-                    onClick = onPayOrDownload,
+                    onClick = onOpenReport,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.weight(1.25f)
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(
-                        imageVector = if (isPaid) Icons.Default.Download else Icons.Default.Payment,
+                        imageVector = Icons.Default.Description,
                         contentDescription = null,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isPaid) "Download" else "Pay & Unlock", style = MaterialTheme.typography.labelMedium)
+                    Text("PDF", style = MaterialTheme.typography.labelMedium)
                 }
                 if (!isPaid) {
                     IconButton(onClick = onDeleteDraft) {
@@ -519,7 +570,8 @@ private fun PaymentHistoryCard(
                         Button(
                             onClick = onRecover,
                             enabled = !isRecovering,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -529,7 +581,8 @@ private fun PaymentHistoryCard(
                     PaymentStatus.FAILED -> {
                         Button(
                             onClick = onRetry,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Retry Payment")
                         }
@@ -537,7 +590,8 @@ private fun PaymentHistoryCard(
                     PaymentStatus.VERIFIED_PAID -> {
                         OutlinedButton(
                             onClick = onOpenReport,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -572,7 +626,12 @@ private fun EmptyStateCard(
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onAction) { Text(actionLabel) }
+            Button(
+                onClick = onAction,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(actionLabel)
+            }
         }
     }
 }

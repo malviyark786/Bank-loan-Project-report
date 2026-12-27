@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class LoanType(val displayName: String, val shortLabel: String) {
     TERM_LOAN("Term Loan (TL)", "Term Loan"),
     OD_CC("Overdraft / Cash Credit (OD/CC)", "OD / CC"),
@@ -27,6 +29,7 @@ enum class ValidationSeverity {
     ERROR
 }
 
+@Immutable
 data class MachineryItem(
     val id: String,
     val name: String,
@@ -37,6 +40,144 @@ data class MachineryItem(
     val totalCost: Double get() = quantity * unitCost
 }
 
+@Immutable
+data class MachineryQuotation(
+    val id: String,
+    val fileName: String,
+    val localFilePath: String,
+    val mimeType: String,
+    val fileSizeBytes: Long,
+    val vendorName: String = "",
+    val quotedAmount: Double? = null
+)
+
+enum class SubsidySchemeType(val displayName: String) {
+    NONE("None"),
+    PMEGP("PMEGP"),
+    CMEGP("CMEGP")
+}
+
+enum class SubsidyBeneficiaryCategory(
+    val displayName: String,
+    val shortLabel: String,
+    val subsidyPct: Double,
+    val promoterMarginPct: Double
+) {
+    GENERAL_URBAN("General Category — Urban", "Gen Urban (15%)", 15.0, 10.0),
+    GENERAL_RURAL("General Category — Rural", "Gen Rural (25%)", 25.0, 10.0),
+    SPECIAL_URBAN("Special (SC/ST/Women/OBC/Min.) — Urban", "Special Urban (25%)", 25.0, 5.0),
+    SPECIAL_RURAL("Special (SC/ST/Women/OBC/Min.) — Rural", "Special Rural (35%)", 35.0, 5.0)
+}
+
+@Immutable
+data class SubsidyConfig(
+    val scheme: SubsidySchemeType = SubsidySchemeType.NONE,
+    val category: SubsidyBeneficiaryCategory = SubsidyBeneficiaryCategory.GENERAL_URBAN,
+    val lockInYears: Int = 3
+) {
+    val isActive: Boolean get() = scheme != SubsidySchemeType.NONE
+    val subsidyPct: Double get() = if (isActive) category.subsidyPct else 0.0
+    val requiredPromoterMarginPct: Double get() = if (isActive) category.promoterMarginPct else 20.0
+}
+
+@Immutable
+data class SubsidyBreakdown(
+    val scheme: SubsidySchemeType,
+    val category: SubsidyBeneficiaryCategory,
+    val subsidyPct: Double,
+    val subsidyAmount: Double,
+    val promoterMarginPct: Double,
+    val promoterMarginAmount: Double,
+    val lockInYears: Int,
+    val interestSavedDuringLockIn: Double,
+    val effectiveNetLoanAfterAdjustment: Double,
+    val schemeCeilingNote: String
+)
+
+@Immutable
+data class ProductPricingItem(
+    val id: String,
+    val name: String,
+    val unit: String = "Units",
+    val annualCapacityUnits: Double,
+    val year1UtilizationPct: Double = 70.0,
+    val sellingPricePerUnit: Double
+) {
+    val year1Volume: Double get() = annualCapacityUnits * (year1UtilizationPct.coerceIn(1.0, 100.0) / 100.0)
+    val year1Revenue: Double get() = year1Volume * sellingPricePerUnit
+}
+
+@Immutable
+data class FixedAssetItem(
+    val id: String,
+    val name: String,
+    val category: String = "Plant & Machinery",
+    val cost: Double,
+    val depreciationRatePct: Double = 15.0
+)
+
+@Immutable
+data class FixedAssetDepreciationRow(
+    val assetId: String,
+    val name: String,
+    val category: String,
+    val grossCost: Double,
+    val depreciationRatePct: Double,
+    val yearlyDepreciation: List<Double>,
+    val yearlyClosingWdv: List<Double>
+)
+
+@Immutable
+data class HistoricalYearInput(
+    val label: String,
+    val isProvisional: Boolean = false,
+    val grossSales: Double,
+    val rawMaterialCost: Double,
+    val operatingExpenses: Double,
+    val depreciation: Double,
+    val interest: Double,
+    val incomeTax: Double,
+    val netFixedAssets: Double,
+    val inventory: Double,
+    val receivables: Double,
+    val cashAndBank: Double,
+    val netWorth: Double,
+    val termLoanBalance: Double,
+    val shortTermBankBorrowing: Double,
+    val sundryCreditors: Double
+)
+
+@Immutable
+data class HistoricalYearSnapshot(
+    val label: String,
+    val isProvisional: Boolean,
+    val pnl: YearlyPnL,
+    val balanceSheet: YearlyBalanceSheet
+)
+
+enum class CompactPdfSection(
+    val id: String,
+    val number: Int,
+    val title: String,
+    val badge: String,
+    val estPages: Double,
+    val isEssential: Boolean = false
+) {
+    COVER_SUMMARY("cover_summary", 1, "Cover & Executive Summary", "EXECUTIVE", 1.0, isEssential = true),
+    APPLICANT_PROFILE("applicant_profile", 2, "Applicant KYC & Proposal", "KYC", 0.5),
+    BUSINESS_MARKET("business_market", 3, "Project Background Details (2 Pages)", "BACKGROUND", 2.0),
+    COST_MEANS_SUBSIDY("cost_means_subsidy", 4, "Project Cost, Finance & Subsidy", "CAPEX", 0.7),
+    ASSETS_MACHINERY("assets_machinery", 5, "Fixed Assets, Machinery & Dep.", "ASSETS", 0.6),
+    SALES_WC_NORMS("sales_wc_norms", 6, "Sales Capacity, Cost & WC Norms", "NORMS", 0.6),
+    DETAILED_PNL_BEP("detailed_pnl_bep", 7, "Detailed P&L & Break-Even", "CMA FORM II", 1.5, isEssential = true),
+    BALANCE_SHEET("balance_sheet", 8, "Balance Sheet (CMA Form III)", "CMA FORM III", 0.9, isEssential = true),
+    CASHFLOW_LOAN("cashflow_loan", 9, "Cash Flow & Loan Schedule", "LEDGER", 1.0),
+    RATIOS_DSCR("ratios_dscr", 10, "Credit Ratios & CF-DSCR", "CMA FORM VII", 1.0),
+    CMA_SCHEDULES("cma_schedules", 11, "CMA Forms I, IV, V & VI", "MPBF & FF", 1.2),
+    VIABILITY_DISCLAIMER("viability_disclaimer", 12, "Viability Verdict & Disclaimer", "SUMMARY", 0.3)
+}
+
+@Immutable
 data class EmploymentBreakdown(
     val skilledCount: Int,
     val semiSkilledCount: Int,
@@ -47,6 +188,7 @@ data class EmploymentBreakdown(
     val annualWageEstimate: Double get() = totalEmployees * avgMonthlyWagePerEmployee * 12.0
 }
 
+@Immutable
 data class IndustryTemplate(
     val id: String,
     val name: String,
@@ -88,6 +230,7 @@ data class IndustryTemplate(
     val employment: EmploymentBreakdown
 )
 
+@Immutable
 data class ExistingLoanInput(
     val hasExistingLoan: Boolean = false,
     val bankName: String = "",
@@ -95,10 +238,27 @@ data class ExistingLoanInput(
     val existingTermLoanRate: Double = 11.0,
     val existingTermLoanRemainingYears: Int = 3,
     val existingOdLimit: Double = 0.0,
-    val existingOdUtilizedPct: Double = 75.0,
+    val existingOdUtilizedPct: Double = 100.0,
     val existingOdRate: Double = 11.5
 )
 
+@Immutable
+data class ProjectDetailsInput(
+    val whyTakenAndAdvantage: String = "",
+    val marketFeasibility: String = "",
+    val profitabilityDrivers: String = "",
+    val competitorsAndCompetence: String = "",
+    val futureProspects: String = ""
+) {
+    val hasCustomEntries: Boolean
+        get() = whyTakenAndAdvantage.isNotBlank() ||
+            marketFeasibility.isNotBlank() ||
+            profitabilityDrivers.isNotBlank() ||
+            competitorsAndCompetence.isNotBlank() ||
+            futureProspects.isNotBlank()
+}
+
+@Immutable
 data class ProjectInput(
     // Core required inputs
     val applicantBusinessName: String = "",
@@ -106,6 +266,20 @@ data class ProjectInput(
     val businessAddress: String = "",
     val mobileNumber: String = "",
     val constitution: String = "Proprietorship",
+    // Cover Page & Common Bank Submission Details
+    val reportTitle: String = "",
+    val submittedToBank: String = "",
+    val bankBranchName: String = "",
+    val loanSchemeName: String = "MSME General",
+    val projectLocation: String = "",
+    val reportPreparedDate: String = "",
+    // Extended Applicant & Promoter KYC Details
+    val emailAddress: String = "",
+    val panNumber: String = "",
+    val gstNumber: String = "",
+    val udyamNumber: String = "",
+    val promoterQualification: String = "",
+    val businessStage: String = "New Enterprise",
     val industryId: String = "manufacturing",
     val loanAmountRequired: Double = 10_00_000.0, // Default ₹10 Lakh
     val useDefaultInterestRate: Boolean = true,
@@ -113,6 +287,7 @@ data class ProjectInput(
     val manualOdInterestRate: Double = 11.50,
     val loanType: LoanType = LoanType.TERM_LOAN,
     val termLoanSplitPct: Double = 70.0, // Used when loanType == BOTH
+    val customTermLoanAmount: Double? = null, // Exact editable TL amount (₹) when loanType == BOTH
 
     // Advanced Settings (auto-seeded from IndustryTemplate, editable by consultant)
     val loanTenureYears: Int = 5,
@@ -120,11 +295,11 @@ data class ProjectInput(
     val promoterContributionPct: Double = 20.0,
     val customProjectCostOverride: Double? = null,
     val customWorkingCapitalOverride: Double? = null,
-    val capacityYear1Pct: Double = 60.0,
-    val capacityYear2Pct: Double = 70.0,
-    val capacityYear3Pct: Double = 80.0,
-    val capacityYear4Pct: Double = 85.0,
-    val capacityYear5Pct: Double = 90.0,
+    val capacityYear1Pct: Double = 100.0,
+    val capacityYear2Pct: Double = 100.0,
+    val capacityYear3Pct: Double = 100.0,
+    val capacityYear4Pct: Double = 100.0,
+    val capacityYear5Pct: Double = 100.0,
     val estimatedYear1SalesOverride: Double? = null,
     val annualSalesPriceGrowthPct: Double = 4.0,
     val rawMaterialPctOfSales: Double = 55.0,
@@ -135,7 +310,7 @@ data class ProjectInput(
     val inventoryDays: Double = 35.0,
     val receivableDays: Double = 30.0,
     val payableDays: Double = 20.0,
-    val odUtilizationPct: Double = 80.0,
+    val odUtilizationPct: Double = 100.0,
     val depreciationRatePct: Double = 15.0,
     val taxRatePct: Double = 15.0,
     val proprietorDrawingsPct: Double = 15.0,
@@ -143,9 +318,118 @@ data class ProjectInput(
     val stockMarginPct: Double = 25.0,
     val debtorMarginPct: Double = 40.0,
     val existingLoan: ExistingLoanInput = ExistingLoanInput(),
-    val customMachineryList: List<MachineryItem>? = null
+    val customMachineryList: List<MachineryItem>? = null,
+    val machineryCostOverride: Double? = null,
+    val machineryQuotations: List<MachineryQuotation> = emptyList(),
+    // Advanced Banking Modules (backward-compatible defaults)
+    val subsidyConfig: SubsidyConfig = SubsidyConfig(),
+    val includeHistoricalYears: Boolean = false,
+    val historicalYearOverrides: List<HistoricalYearInput> = emptyList(),
+    val productPricingItems: List<ProductPricingItem> = emptyList(),
+    val customFixedAssets: List<FixedAssetItem> = emptyList(),
+    val disabledPdfSections: Set<String> = emptySet(),
+    val projectDetails: ProjectDetailsInput = ProjectDetailsInput()
+) {
+    /**
+     * Fingerprint of ONLY the numeric/structural inputs that affect financial calculations.
+     * Editing identity/text fields (Name, Firm, Address, Scheme, Bank, KYC, etc.) or toggling
+     * PDF sections keeps this key identical so the calculation engine can reuse cached projections in ~0ms.
+     */
+    fun financialCoreKey(): FinancialCoreKey = FinancialCoreKey(
+        industryId = industryId,
+        loanAmountRequired = loanAmountRequired,
+        useDefaultInterestRate = useDefaultInterestRate,
+        manualInterestRate = manualInterestRate,
+        manualOdInterestRate = manualOdInterestRate,
+        loanType = loanType,
+        termLoanSplitPct = termLoanSplitPct,
+        customTermLoanAmount = customTermLoanAmount,
+        loanTenureYears = loanTenureYears,
+        moratoriumMonths = moratoriumMonths,
+        promoterContributionPct = promoterContributionPct,
+        customProjectCostOverride = customProjectCostOverride,
+        customWorkingCapitalOverride = customWorkingCapitalOverride,
+        capacityYear1Pct = capacityYear1Pct,
+        capacityYear2Pct = capacityYear2Pct,
+        capacityYear3Pct = capacityYear3Pct,
+        capacityYear4Pct = capacityYear4Pct,
+        capacityYear5Pct = capacityYear5Pct,
+        estimatedYear1SalesOverride = estimatedYear1SalesOverride,
+        annualSalesPriceGrowthPct = annualSalesPriceGrowthPct,
+        rawMaterialPctOfSales = rawMaterialPctOfSales,
+        staffSalaryPctOfSales = staffSalaryPctOfSales,
+        powerUtilitiesPctOfSales = powerUtilitiesPctOfSales,
+        rentAdminPctOfSales = rentAdminPctOfSales,
+        sellingMiscPctOfSales = sellingMiscPctOfSales,
+        inventoryDays = inventoryDays,
+        receivableDays = receivableDays,
+        payableDays = payableDays,
+        odUtilizationPct = odUtilizationPct,
+        depreciationRatePct = depreciationRatePct,
+        taxRatePct = taxRatePct,
+        proprietorDrawingsPct = proprietorDrawingsPct,
+        mpbfMethod = mpbfMethod,
+        stockMarginPct = stockMarginPct,
+        debtorMarginPct = debtorMarginPct,
+        existingLoan = existingLoan,
+        customMachineryList = customMachineryList,
+        machineryCostOverride = machineryCostOverride,
+        subsidyConfig = subsidyConfig,
+        includeHistoricalYears = includeHistoricalYears,
+        historicalYearOverrides = historicalYearOverrides,
+        productPricingItems = productPricingItems,
+        customFixedAssets = customFixedAssets
+    )
+}
+
+@Immutable
+data class FinancialCoreKey(
+    val industryId: String,
+    val loanAmountRequired: Double,
+    val useDefaultInterestRate: Boolean,
+    val manualInterestRate: Double,
+    val manualOdInterestRate: Double,
+    val loanType: LoanType,
+    val termLoanSplitPct: Double,
+    val customTermLoanAmount: Double? = null,
+    val loanTenureYears: Int,
+    val moratoriumMonths: Int,
+    val promoterContributionPct: Double,
+    val customProjectCostOverride: Double?,
+    val customWorkingCapitalOverride: Double?,
+    val capacityYear1Pct: Double,
+    val capacityYear2Pct: Double,
+    val capacityYear3Pct: Double,
+    val capacityYear4Pct: Double,
+    val capacityYear5Pct: Double,
+    val estimatedYear1SalesOverride: Double?,
+    val annualSalesPriceGrowthPct: Double,
+    val rawMaterialPctOfSales: Double,
+    val staffSalaryPctOfSales: Double,
+    val powerUtilitiesPctOfSales: Double,
+    val rentAdminPctOfSales: Double,
+    val sellingMiscPctOfSales: Double,
+    val inventoryDays: Double,
+    val receivableDays: Double,
+    val payableDays: Double,
+    val odUtilizationPct: Double,
+    val depreciationRatePct: Double,
+    val taxRatePct: Double,
+    val proprietorDrawingsPct: Double,
+    val mpbfMethod: MpbfMethod,
+    val stockMarginPct: Double,
+    val debtorMarginPct: Double,
+    val existingLoan: ExistingLoanInput,
+    val customMachineryList: List<MachineryItem>?,
+    val machineryCostOverride: Double?,
+    val subsidyConfig: SubsidyConfig = SubsidyConfig(),
+    val includeHistoricalYears: Boolean = false,
+    val historicalYearOverrides: List<HistoricalYearInput> = emptyList(),
+    val productPricingItems: List<ProductPricingItem> = emptyList(),
+    val customFixedAssets: List<FixedAssetItem> = emptyList()
 )
 
+@Immutable
 data class ConsultantProfile(
     val consultantName: String = "",
     val firmName: String = "",
@@ -157,6 +441,7 @@ data class ConsultantProfile(
     val signatureFilePath: String = ""
 )
 
+@Immutable
 data class ChecklistItem(
     val id: String,
     val title: String,
@@ -166,6 +451,7 @@ data class ChecklistItem(
 
 // ==================== FINANCIAL OUTPUT MODELS ====================
 
+@Immutable
 data class ProjectCostBreakdown(
     val machineryAndEquipment: Double,
     val furnitureAndFixtures: Double,
@@ -177,6 +463,7 @@ data class ProjectCostBreakdown(
     val estimatedTotalWorkingCapital: Double
 )
 
+@Immutable
 data class MeansOfFinance(
     val promoterContribution: Double,
     val promoterContributionPct: Double,
@@ -188,6 +475,7 @@ data class MeansOfFinance(
     val totalBankExposure: Double
 )
 
+@Immutable
 data class TermLoanMonthRow(
     val monthNumber: Int,
     val yearNumber: Int,
@@ -199,6 +487,7 @@ data class TermLoanMonthRow(
     val closingBalance: Double
 )
 
+@Immutable
 data class LoanScheduleYear(
     val year: Int,
     val openingTermLoan: Double,
@@ -224,6 +513,7 @@ data class LoanScheduleYear(
     val totalShortTermBankBorrowing: Double get() = odAssumedUtilized + existingOdUtilized
 }
 
+@Immutable
 data class YearlyPnL(
     val year: Int,
     val capacityUtilizationPct: Double,
@@ -249,6 +539,7 @@ data class YearlyPnL(
     val cashAccrual: Double // PAT + Depreciation
 )
 
+@Immutable
 data class YearlyBalanceSheet(
     val year: Int, // 0 = Opening, 1..5 = Projected Years
     // Liabilities & Equity
@@ -279,6 +570,7 @@ data class YearlyBalanceSheet(
     val otherCurrentLiabilitiesExclBank: Double get() = sundryCreditors + otherCurrentLiabilities
 }
 
+@Immutable
 data class YearlyCashFlow(
     val year: Int,
     val openingCash: Double,
@@ -304,6 +596,7 @@ data class YearlyCashFlow(
     val closingCash: Double
 )
 
+@Immutable
 data class Cma1FacilityRow(
     val facilityName: String,
     val institution: String,
@@ -316,6 +609,7 @@ data class Cma1FacilityRow(
     val repaymentTerms: String
 )
 
+@Immutable
 data class Cma5MpbfYear(
     val year: Int,
     val projectedSales: Double,
@@ -342,6 +636,7 @@ data class Cma5MpbfYear(
     val effectiveDrawingLimit: Double
 )
 
+@Immutable
 data class Cma6FundFlowYear(
     val year: Int,
     // Long-Term Sources
@@ -362,6 +657,7 @@ data class Cma6FundFlowYear(
     val netChangeInWorkingCapital: Double
 )
 
+@Immutable
 data class YearlyRatios(
     val year: Int,
     val currentRatio: Double,
@@ -379,6 +675,7 @@ data class YearlyRatios(
     val breakEvenPct: Double
 )
 
+@Immutable
 data class CmaData(
     val cma1Facilities: List<Cma1FacilityRow>,
     val cma2OperatingStatement: List<YearlyPnL>,
@@ -388,6 +685,7 @@ data class CmaData(
     val cma6FundFlowStatement: List<Cma6FundFlowYear>
 )
 
+@Immutable
 data class ValidationFinding(
     val id: String,
     val title: String,
@@ -395,6 +693,7 @@ data class ValidationFinding(
     val severity: ValidationSeverity
 )
 
+@Immutable
 data class ReportSection(
     val number: Int,
     val id: String,
@@ -403,6 +702,7 @@ data class ReportSection(
     val isEditable: Boolean = true
 )
 
+@Immutable
 data class ProjectReportOutput(
     val input: ProjectInput,
     val template: IndustryTemplate,
@@ -427,8 +727,12 @@ data class ProjectReportOutput(
     val cma: CmaData,
     val validationFindings: List<ValidationFinding>,
     val defaultSections: List<ReportSection>,
-    val generatedDateLabel: String
+    val generatedDateLabel: String,
+    val subsidyBreakdown: SubsidyBreakdown? = null,
+    val historicalYears: List<HistoricalYearSnapshot> = emptyList(),
+    val fixedAssetSchedule: List<FixedAssetDepreciationRow> = emptyList()
 ) {
+    val projectionYears: Int get() = pnlYears.size
     val hasErrors: Boolean get() = validationFindings.any { it.severity == ValidationSeverity.ERROR }
     val warningCount: Int get() = validationFindings.count { it.severity == ValidationSeverity.WARNING }
     val errorCount: Int get() = validationFindings.count { it.severity == ValidationSeverity.ERROR }

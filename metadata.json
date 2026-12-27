@@ -1,6 +1,6 @@
 {
-  "name": "LoanReport Pro",
-  "description": "Bank loan project report, financial projections, CMA analysis, and PDF/Excel generator for small businesses.",
+  "name": "Project Report Pro",
+  "description": "Bank Project Reports | CMA Data | Financial Projections",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

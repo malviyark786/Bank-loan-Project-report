@@ -5,6 +5,7 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
+import androidx.core.graphics.createBitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -82,20 +83,41 @@ fun BankingLedgerTable(
     colWidths: List<Dp>,
     rightAlignCols: Set<Int> = emptySet(),
     boldRows: Set<Int> = emptySet(),
+    sectionHeaderRows: Set<Int> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val colorScheme = MaterialTheme.colorScheme
+    val bodySmall = MaterialTheme.typography.bodySmall
+    val headerStyle = MaterialTheme.typography.labelMedium
+    val sectionStyle = MaterialTheme.typography.labelSmall
+    val rightNormalStyle = remember { LedgerNumberStyle.copy(fontWeight = FontWeight.Medium) }
+    val rightBoldStyle = remember { LedgerNumberStyle.copy(fontWeight = FontWeight.Bold) }
+    val leftNormalStyle = remember(bodySmall) { bodySmall.copy(fontWeight = FontWeight.Normal) }
+    val leftBoldStyle = remember(bodySmall) { bodySmall.copy(fontWeight = FontWeight.Bold) }
+    val sectionLabelStyle = remember(sectionStyle) { sectionStyle.copy(fontWeight = FontWeight.Bold) }
+    val boldRowBg = remember(colorScheme) { colorScheme.primaryContainer.copy(alpha = 0.45f) }
+    val sectionRowBg = remember(colorScheme) { colorScheme.secondaryContainer.copy(alpha = 0.55f) }
+    val zebraRowBg = remember(colorScheme) { colorScheme.surfaceVariant.copy(alpha = 0.35f) }
+    val boldTextColor = colorScheme.primary
+    val sectionTextColor = colorScheme.onSecondaryContainer
+    val normalTextColor = colorScheme.onSurface
+    val dividerColor = colorScheme.outlineVariant
+    val totalRowWidth = remember(headers.size, colWidths) {
+        headers.indices.fold(0.dp) { acc, idx -> acc + colWidths.getOrElse(idx) { 100.dp } }
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surface
+        border = BorderStroke(1.dp, dividerColor),
+        color = colorScheme.surface
     ) {
         Column(modifier = Modifier.horizontalScroll(scrollState)) {
             // Header row
             Row(
                 modifier = Modifier
-                    .background(MaterialTheme.colorScheme.primary)
+                    .background(colorScheme.primary)
                     .padding(vertical = 10.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -103,8 +125,8 @@ fun BankingLedgerTable(
                     val w = colWidths.getOrElse(idx) { 100.dp }
                     Text(
                         text = header,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = headerStyle,
+                        color = colorScheme.onPrimary,
                         textAlign = if (idx in rightAlignCols) TextAlign.End else TextAlign.Start,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -116,46 +138,65 @@ fun BankingLedgerTable(
             }
 
             rows.forEachIndexed { rIdx, row ->
-                val isBold = rIdx in boldRows
-                val rowBg = when {
-                    isBold -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    rIdx % 2 == 1 -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                    else -> Color.Transparent
-                }
-                Row(
-                    modifier = Modifier
-                        .background(rowBg)
-                        .padding(vertical = 8.dp, horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    row.forEachIndexed { cIdx, cell ->
-                        val w = colWidths.getOrElse(cIdx) { 100.dp }
-                        val isRight = cIdx in rightAlignCols
+                val isSectionHeader = rIdx in sectionHeaderRows
+                if (isSectionHeader) {
+                    Row(
+                        modifier = Modifier
+                            .background(sectionRowBg)
+                            .padding(vertical = 6.dp, horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = cell,
-                            style = if (isRight) {
-                                LedgerNumberStyle.copy(
-                                    fontWeight = if (isBold) FontWeight.Bold else FontWeight.Medium
-                                )
-                            } else {
-                                MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal
-                                )
-                            },
-                            color = if (isBold) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            textAlign = if (isRight) TextAlign.End else TextAlign.Start,
-                            maxLines = 2,
+                            text = row.firstOrNull().orEmpty(),
+                            style = sectionLabelStyle,
+                            color = sectionTextColor,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
-                                .width(w)
+                                .width(totalRowWidth)
                                 .padding(horizontal = 6.dp)
                         )
+                    }
+                } else {
+                    val isBold = rIdx in boldRows
+                    val rowBg = when {
+                        isBold -> boldRowBg
+                        rIdx % 2 == 1 -> zebraRowBg
+                        else -> Color.Transparent
+                    }
+                    val rowTextColor = if (isBold) boldTextColor else normalTextColor
+                    Row(
+                        modifier = Modifier
+                            .background(rowBg)
+                            .padding(vertical = 8.dp, horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        row.forEachIndexed { cIdx, cell ->
+                            val w = colWidths.getOrElse(cIdx) { 100.dp }
+                            val isRight = cIdx in rightAlignCols
+                            Text(
+                                text = cell,
+                                style = when {
+                                    isRight && isBold -> rightBoldStyle
+                                    isRight -> rightNormalStyle
+                                    isBold -> leftBoldStyle
+                                    else -> leftNormalStyle
+                                },
+                                color = rowTextColor,
+                                textAlign = if (isRight) TextAlign.End else TextAlign.Start,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .width(w)
+                                    .padding(horizontal = 6.dp)
+                            )
+                        }
                     }
                 }
                 if (rIdx < rows.lastIndex) {
                     HorizontalDivider(
                         thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant
+                        color = dividerColor
                     )
                 }
             }
@@ -222,8 +263,8 @@ fun ValidationAuditBanner(
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val hasErrors = findings.any { it.severity == ValidationSeverity.ERROR }
-    val warnCount = findings.count { it.severity == ValidationSeverity.WARNING }
+    val hasErrors = remember(findings) { findings.any { it.severity == ValidationSeverity.ERROR } }
+    val warnCount = remember(findings) { findings.count { it.severity == ValidationSeverity.WARNING } }
     val bgColor = when {
         hasErrors -> MaterialTheme.colorScheme.errorContainer
         warnCount > 0 -> AuditWarnBg
@@ -327,7 +368,10 @@ fun NumericInputField(
     onValueChange: (String) -> Unit,
     prefix: String? = null,
     suffix: String? = null,
+    placeholder: String? = null,
     supportingText: String? = null,
+    isError: Boolean = false,
+    trailingIcon: (@Composable () -> Unit)? = null,
     testTagName: String,
     modifier: Modifier = Modifier
 ) {
@@ -340,9 +384,12 @@ fun NumericInputField(
             }
         },
         label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it, style = LedgerNumberStyle) } },
         prefix = prefix?.let { { Text(it, style = LedgerNumberStyle) } },
         suffix = suffix?.let { { Text(it, style = MaterialTheme.typography.labelMedium) } },
         supportingText = supportingText?.let { { Text(it, style = MaterialTheme.typography.labelSmall) } },
+        trailingIcon = trailingIcon,
+        isError = isError,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         textStyle = LedgerNumberStyle,
@@ -408,21 +455,30 @@ fun SignaturePadDialog(
                         }
                         .testTag("signature_canvas")
                 ) {
+                    val reusablePath = remember { Path() }
+                    val strokeStyle = remember {
+                        Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    }
+                    val inkColor = remember { Color(0xFF0D2B4E) }
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val all = strokes + listOf(currentStroke)
-                        all.forEach { pts ->
+                        fun drawStroke(pts: List<Offset>) {
                             if (pts.size > 1) {
-                                val path = Path().apply {
-                                    moveTo(pts.first().x, pts.first().y)
-                                    pts.drop(1).forEach { lineTo(it.x, it.y) }
+                                reusablePath.reset()
+                                reusablePath.moveTo(pts[0].x, pts[0].y)
+                                for (i in 1 until pts.size) {
+                                    reusablePath.lineTo(pts[i].x, pts[i].y)
                                 }
                                 drawPath(
-                                    path = path,
-                                    color = Color(0xFF0D2B4E),
-                                    style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                    path = reusablePath,
+                                    color = inkColor,
+                                    style = strokeStyle
                                 )
                             }
                         }
+                        for (i in 0 until strokes.size) {
+                            drawStroke(strokes[i])
+                        }
+                        drawStroke(currentStroke)
                     }
                 }
 
@@ -449,11 +505,11 @@ fun SignaturePadDialog(
                             onClick = {
                                 val w = canvasSize.width.coerceAtLeast(300)
                                 val h = canvasSize.height.coerceAtLeast(150)
-                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                val bmp = createBitmap(w, h)
                                 val c = AndroidCanvas(bmp)
                                 c.drawColor(AndroidColor.TRANSPARENT)
                                 val p = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                                    color = AndroidColor.parseColor("#0D2B4E")
+                                    color = 0xFF0D2B4E.toInt()
                                     style = AndroidPaint.Style.STROKE
                                     strokeWidth = 6f
                                     strokeCap = AndroidPaint.Cap.ROUND

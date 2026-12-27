@@ -3,10 +3,18 @@ package com.example.billing
 import com.example.data.IndustryTemplateLibrary
 import com.example.model.ChecklistItem
 import com.example.model.ExistingLoanInput
+import com.example.model.FixedAssetItem
+import com.example.model.HistoricalYearInput
 import com.example.model.LoanType
 import com.example.model.MachineryItem
+import com.example.model.MachineryQuotation
 import com.example.model.MpbfMethod
+import com.example.model.ProductPricingItem
+import com.example.model.ProjectDetailsInput
 import com.example.model.ProjectInput
+import com.example.model.SubsidyBeneficiaryCategory
+import com.example.model.SubsidyConfig
+import com.example.model.SubsidySchemeType
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -83,6 +91,18 @@ object ProjectInputSerializer {
             put("businessAddress", input.businessAddress)
             put("mobileNumber", input.mobileNumber)
             put("constitution", input.constitution)
+            put("reportTitle", input.reportTitle)
+            put("submittedToBank", input.submittedToBank)
+            put("bankBranchName", input.bankBranchName)
+            put("loanSchemeName", input.loanSchemeName)
+            put("projectLocation", input.projectLocation)
+            put("reportPreparedDate", input.reportPreparedDate)
+            put("emailAddress", input.emailAddress)
+            put("panNumber", input.panNumber)
+            put("gstNumber", input.gstNumber)
+            put("udyamNumber", input.udyamNumber)
+            put("promoterQualification", input.promoterQualification)
+            put("businessStage", input.businessStage)
             put("industryId", input.industryId)
             put("loanAmountRequired", input.loanAmountRequired)
             put("useDefaultInterestRate", input.useDefaultInterestRate)
@@ -90,6 +110,7 @@ object ProjectInputSerializer {
             put("manualOdInterestRate", input.manualOdInterestRate)
             put("loanType", input.loanType.name)
             put("termLoanSplitPct", input.termLoanSplitPct)
+            if (input.customTermLoanAmount != null) put("customTermLoanAmount", input.customTermLoanAmount)
             put("loanTenureYears", input.loanTenureYears)
             put("moratoriumMonths", input.moratoriumMonths)
             put("promoterContributionPct", input.promoterContributionPct)
@@ -140,6 +161,95 @@ object ProjectInputSerializer {
                 }
                 put("customMachineryList", machArr)
             }
+            if (input.machineryCostOverride != null) {
+                put("machineryCostOverride", input.machineryCostOverride)
+            }
+            if (input.machineryQuotations.isNotEmpty()) {
+                val quoteArr = JSONArray()
+                input.machineryQuotations.forEach { q ->
+                    quoteArr.put(JSONObject().apply {
+                        put("id", q.id)
+                        put("fileName", q.fileName)
+                        put("localFilePath", q.localFilePath)
+                        put("mimeType", q.mimeType)
+                        put("fileSizeBytes", q.fileSizeBytes)
+                        put("vendorName", q.vendorName)
+                        if (q.quotedAmount != null) put("quotedAmount", q.quotedAmount)
+                    })
+                }
+                put("machineryQuotations", quoteArr)
+            }
+            put("subsidyConfig", JSONObject().apply {
+                put("scheme", input.subsidyConfig.scheme.name)
+                put("category", input.subsidyConfig.category.name)
+                put("lockInYears", input.subsidyConfig.lockInYears)
+            })
+            put("includeHistoricalYears", input.includeHistoricalYears)
+            if (input.historicalYearOverrides.isNotEmpty()) {
+                val histArr = JSONArray()
+                input.historicalYearOverrides.forEach { h ->
+                    histArr.put(JSONObject().apply {
+                        put("label", h.label)
+                        put("isProvisional", h.isProvisional)
+                        put("grossSales", h.grossSales)
+                        put("rawMaterialCost", h.rawMaterialCost)
+                        put("operatingExpenses", h.operatingExpenses)
+                        put("depreciation", h.depreciation)
+                        put("interest", h.interest)
+                        put("incomeTax", h.incomeTax)
+                        put("netFixedAssets", h.netFixedAssets)
+                        put("inventory", h.inventory)
+                        put("receivables", h.receivables)
+                        put("cashAndBank", h.cashAndBank)
+                        put("netWorth", h.netWorth)
+                        put("termLoanBalance", h.termLoanBalance)
+                        put("shortTermBankBorrowing", h.shortTermBankBorrowing)
+                        put("sundryCreditors", h.sundryCreditors)
+                    })
+                }
+                put("historicalYearOverrides", histArr)
+            }
+            if (input.productPricingItems.isNotEmpty()) {
+                val prodArr = JSONArray()
+                input.productPricingItems.forEach { p ->
+                    prodArr.put(JSONObject().apply {
+                        put("id", p.id)
+                        put("name", p.name)
+                        put("unit", p.unit)
+                        put("annualCapacityUnits", p.annualCapacityUnits)
+                        put("year1UtilizationPct", p.year1UtilizationPct)
+                        put("sellingPricePerUnit", p.sellingPricePerUnit)
+                    })
+                }
+                put("productPricingItems", prodArr)
+            }
+            if (input.customFixedAssets.isNotEmpty()) {
+                val assetArr = JSONArray()
+                input.customFixedAssets.forEach { a ->
+                    assetArr.put(JSONObject().apply {
+                        put("id", a.id)
+                        put("name", a.name)
+                        put("category", a.category)
+                        put("cost", a.cost)
+                        put("depreciationRatePct", a.depreciationRatePct)
+                    })
+                }
+                put("customFixedAssets", assetArr)
+            }
+            if (input.disabledPdfSections.isNotEmpty()) {
+                val disArr = JSONArray()
+                input.disabledPdfSections.forEach { disArr.put(it) }
+                put("disabledPdfSections", disArr)
+            }
+            if (input.projectDetails.hasCustomEntries) {
+                put("projectDetails", JSONObject().apply {
+                    put("whyTakenAndAdvantage", input.projectDetails.whyTakenAndAdvantage)
+                    put("marketFeasibility", input.projectDetails.marketFeasibility)
+                    put("profitabilityDrivers", input.projectDetails.profitabilityDrivers)
+                    put("competitorsAndCompetence", input.projectDetails.competitorsAndCompetence)
+                    put("futureProspects", input.projectDetails.futureProspects)
+                })
+            }
         }
         root.put("input", inp)
 
@@ -167,7 +277,7 @@ object ProjectInputSerializer {
                     existingTermLoanRate = exObj.optDouble("existingTermLoanRate", 11.0),
                     existingTermLoanRemainingYears = exObj.optInt("existingTermLoanRemainingYears", 3),
                     existingOdLimit = exObj.optDouble("existingOdLimit", 0.0),
-                    existingOdUtilizedPct = exObj.optDouble("existingOdUtilizedPct", 75.0),
+                    existingOdUtilizedPct = exObj.optDouble("existingOdUtilizedPct", 100.0),
                     existingOdRate = exObj.optDouble("existingOdRate", 11.5)
                 )
             } else {
@@ -191,12 +301,137 @@ object ProjectInputSerializer {
                 }
             }
 
+            val machineryQuotations = inp.optJSONArray("machineryQuotations")?.let { arr ->
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val q = arr.getJSONObject(i)
+                        add(
+                            MachineryQuotation(
+                                id = q.optString("id", "q_$i"),
+                                fileName = q.optString("fileName", "Quotation_${i + 1}"),
+                                localFilePath = q.optString("localFilePath", ""),
+                                mimeType = q.optString("mimeType", "application/pdf"),
+                                fileSizeBytes = q.optLong("fileSizeBytes", 0L),
+                                vendorName = q.optString("vendorName", ""),
+                                quotedAmount = if (q.has("quotedAmount") && !q.isNull("quotedAmount")) {
+                                    q.optDouble("quotedAmount")
+                                } else null
+                            )
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val subsidyConfig = inp.optJSONObject("subsidyConfig")?.let { s ->
+                SubsidyConfig(
+                    scheme = runCatching { SubsidySchemeType.valueOf(s.optString("scheme", SubsidySchemeType.NONE.name)) }
+                        .getOrDefault(SubsidySchemeType.NONE),
+                    category = runCatching { SubsidyBeneficiaryCategory.valueOf(s.optString("category", SubsidyBeneficiaryCategory.GENERAL_URBAN.name)) }
+                        .getOrDefault(SubsidyBeneficiaryCategory.GENERAL_URBAN),
+                    lockInYears = s.optInt("lockInYears", 3).coerceIn(1, 5)
+                )
+            } ?: SubsidyConfig()
+
+            val historicalOverrides = inp.optJSONArray("historicalYearOverrides")?.let { arr ->
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val h = arr.getJSONObject(i)
+                        add(
+                            HistoricalYearInput(
+                                label = h.optString("label", if (i == 0) "FY-2 (Act)" else "FY-1 (Prov)"),
+                                isProvisional = h.optBoolean("isProvisional", i > 0),
+                                grossSales = h.optDouble("grossSales", 0.0),
+                                rawMaterialCost = h.optDouble("rawMaterialCost", 0.0),
+                                operatingExpenses = h.optDouble("operatingExpenses", 0.0),
+                                depreciation = h.optDouble("depreciation", 0.0),
+                                interest = h.optDouble("interest", 0.0),
+                                incomeTax = h.optDouble("incomeTax", 0.0),
+                                netFixedAssets = h.optDouble("netFixedAssets", 0.0),
+                                inventory = h.optDouble("inventory", 0.0),
+                                receivables = h.optDouble("receivables", 0.0),
+                                cashAndBank = h.optDouble("cashAndBank", 0.0),
+                                netWorth = h.optDouble("netWorth", 0.0),
+                                termLoanBalance = h.optDouble("termLoanBalance", 0.0),
+                                shortTermBankBorrowing = h.optDouble("shortTermBankBorrowing", 0.0),
+                                sundryCreditors = h.optDouble("sundryCreditors", 0.0)
+                            )
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val productPricingItems = inp.optJSONArray("productPricingItems")?.let { arr ->
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val p = arr.getJSONObject(i)
+                        add(
+                            ProductPricingItem(
+                                id = p.optString("id", "prod_$i"),
+                                name = p.optString("name", "Product ${i + 1}"),
+                                unit = p.optString("unit", "Units"),
+                                annualCapacityUnits = p.optDouble("annualCapacityUnits", 1000.0),
+                                year1UtilizationPct = p.optDouble("year1UtilizationPct", 70.0),
+                                sellingPricePerUnit = p.optDouble("sellingPricePerUnit", 100.0)
+                            )
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val customFixedAssets = inp.optJSONArray("customFixedAssets")?.let { arr ->
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val a = arr.getJSONObject(i)
+                        add(
+                            FixedAssetItem(
+                                id = a.optString("id", "asset_$i"),
+                                name = a.optString("name", "Fixed Asset ${i + 1}"),
+                                category = a.optString("category", "Plant & Machinery"),
+                                cost = a.optDouble("cost", 0.0),
+                                depreciationRatePct = a.optDouble("depreciationRatePct", 15.0)
+                            )
+                        )
+                    }
+                }
+            } ?: emptyList()
+
+            val disabledPdfSections = inp.optJSONArray("disabledPdfSections")?.let { arr ->
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i, "")
+                        if (id.isNotBlank()) add(id)
+                    }
+                }
+            } ?: emptySet()
+
+            val projectDetails = inp.optJSONObject("projectDetails")?.let { pd ->
+                ProjectDetailsInput(
+                    whyTakenAndAdvantage = pd.optString("whyTakenAndAdvantage", ""),
+                    marketFeasibility = pd.optString("marketFeasibility", ""),
+                    profitabilityDrivers = pd.optString("profitabilityDrivers", ""),
+                    competitorsAndCompetence = pd.optString("competitorsAndCompetence", ""),
+                    futureProspects = pd.optString("futureProspects", "")
+                )
+            } ?: ProjectDetailsInput()
+
             val projectInput = ProjectInput(
                 applicantBusinessName = inp.optString("applicantBusinessName", ""),
                 proprietorName = inp.optString("proprietorName", ""),
                 businessAddress = inp.optString("businessAddress", ""),
                 mobileNumber = inp.optString("mobileNumber", ""),
                 constitution = inp.optString("constitution", "Proprietorship"),
+                reportTitle = inp.optString("reportTitle", ""),
+                submittedToBank = inp.optString("submittedToBank", ""),
+                bankBranchName = inp.optString("bankBranchName", ""),
+                loanSchemeName = inp.optString("loanSchemeName", "MSME General"),
+                projectLocation = inp.optString("projectLocation", ""),
+                reportPreparedDate = inp.optString("reportPreparedDate", ""),
+                emailAddress = inp.optString("emailAddress", ""),
+                panNumber = inp.optString("panNumber", ""),
+                gstNumber = inp.optString("gstNumber", ""),
+                udyamNumber = inp.optString("udyamNumber", ""),
+                promoterQualification = inp.optString("promoterQualification", ""),
+                businessStage = inp.optString("businessStage", "New Enterprise"),
                 industryId = inp.optString("industryId", "manufacturing"),
                 loanAmountRequired = inp.optDouble("loanAmountRequired", 10_00_000.0),
                 useDefaultInterestRate = inp.optBoolean("useDefaultInterestRate", true),
@@ -205,6 +440,8 @@ object ProjectInputSerializer {
                 loanType = runCatching { LoanType.valueOf(inp.optString("loanType", LoanType.TERM_LOAN.name)) }
                     .getOrDefault(LoanType.TERM_LOAN),
                 termLoanSplitPct = inp.optDouble("termLoanSplitPct", 70.0),
+                customTermLoanAmount = if (inp.has("customTermLoanAmount") && !inp.isNull("customTermLoanAmount"))
+                    inp.optDouble("customTermLoanAmount") else null,
                 loanTenureYears = inp.optInt("loanTenureYears", 5),
                 moratoriumMonths = inp.optInt("moratoriumMonths", 6),
                 promoterContributionPct = inp.optDouble("promoterContributionPct", 20.0),
@@ -212,11 +449,11 @@ object ProjectInputSerializer {
                     inp.optDouble("customProjectCostOverride") else null,
                 customWorkingCapitalOverride = if (inp.has("customWorkingCapitalOverride") && !inp.isNull("customWorkingCapitalOverride"))
                     inp.optDouble("customWorkingCapitalOverride") else null,
-                capacityYear1Pct = inp.optDouble("capacityYear1Pct", 60.0),
-                capacityYear2Pct = inp.optDouble("capacityYear2Pct", 70.0),
-                capacityYear3Pct = inp.optDouble("capacityYear3Pct", 80.0),
-                capacityYear4Pct = inp.optDouble("capacityYear4Pct", 85.0),
-                capacityYear5Pct = inp.optDouble("capacityYear5Pct", 90.0),
+                capacityYear1Pct = inp.optDouble("capacityYear1Pct", 100.0),
+                capacityYear2Pct = inp.optDouble("capacityYear2Pct", 100.0),
+                capacityYear3Pct = inp.optDouble("capacityYear3Pct", 100.0),
+                capacityYear4Pct = inp.optDouble("capacityYear4Pct", 100.0),
+                capacityYear5Pct = inp.optDouble("capacityYear5Pct", 100.0),
                 estimatedYear1SalesOverride = if (inp.has("estimatedYear1SalesOverride") && !inp.isNull("estimatedYear1SalesOverride"))
                     inp.optDouble("estimatedYear1SalesOverride") else null,
                 annualSalesPriceGrowthPct = inp.optDouble("annualSalesPriceGrowthPct", 4.0),
@@ -228,7 +465,7 @@ object ProjectInputSerializer {
                 inventoryDays = inp.optDouble("inventoryDays", 35.0),
                 receivableDays = inp.optDouble("receivableDays", 30.0),
                 payableDays = inp.optDouble("payableDays", 20.0),
-                odUtilizationPct = inp.optDouble("odUtilizationPct", 80.0),
+                odUtilizationPct = inp.optDouble("odUtilizationPct", 100.0),
                 depreciationRatePct = inp.optDouble("depreciationRatePct", 15.0),
                 taxRatePct = inp.optDouble("taxRatePct", 15.0),
                 proprietorDrawingsPct = inp.optDouble("proprietorDrawingsPct", 15.0),
@@ -237,7 +474,17 @@ object ProjectInputSerializer {
                 stockMarginPct = inp.optDouble("stockMarginPct", 25.0),
                 debtorMarginPct = inp.optDouble("debtorMarginPct", 40.0),
                 existingLoan = existingLoan,
-                customMachineryList = customMachinery
+                customMachineryList = customMachinery,
+                machineryCostOverride = if (inp.has("machineryCostOverride") && !inp.isNull("machineryCostOverride"))
+                    inp.optDouble("machineryCostOverride") else null,
+                machineryQuotations = machineryQuotations,
+                subsidyConfig = subsidyConfig,
+                includeHistoricalYears = inp.optBoolean("includeHistoricalYears", false),
+                historicalYearOverrides = historicalOverrides,
+                productPricingItems = productPricingItems,
+                customFixedAssets = customFixedAssets,
+                disabledPdfSections = disabledPdfSections,
+                projectDetails = projectDetails
             )
 
             val overrides = mutableMapOf<String, String>()

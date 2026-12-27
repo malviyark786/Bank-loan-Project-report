@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "LoanReport Pro"
+rootProject.name = "Alpha ProjectPro"
 
 include(":app")

@@ -78,7 +78,7 @@ fun AuthScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_report_banner_1796228198133),
-                    contentDescription = "LoanReport Pro banking report preview",
+                    contentDescription = "Project Report Pro banking report preview",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -110,12 +110,12 @@ fun AuthScreen(
                             )
                         }
                         Text(
-                            text = "LoanReport Pro",
+                            text = "Project Report Pro",
                             style = MaterialTheme.typography.headlineMedium,
                             color = Color.White
                         )
                         Text(
-                            text = "Bank-Ready MSME Project Reports, CMA 1–6 & 14-Sheet Excel Models",
+                            text = "Bank Project Reports | CMA Data | Financial Projections",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFFD6E4F0)
                         )
@@ -143,7 +143,7 @@ fun AuthScreen(
 
                     AuthHighlightRow(
                         icon = Icons.Default.CheckCircle,
-                        text = "Free full preview of all 22 sections & CMA 1–6 schedules before paying"
+                        text = "Free watermarked preview of all 22 sections & CMA 1–6 schedules before paying"
                     )
                     AuthHighlightRow(
                         icon = Icons.Default.Payments,

@@ -2,4 +2,5 @@
 <paths>
     <cache-path name="exported_reports" path="exports/" />
     <files-path name="branding" path="branding/" />
+    <files-path name="quotations" path="quotations/" />
 </paths>
